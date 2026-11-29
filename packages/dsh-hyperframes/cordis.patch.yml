@@ -1,0 +1,23 @@
+# dsh-hyperframes bundle layer (alpha).
+#
+# One row ('hyperframes') owns the whole plugin: its Node half registers SIX tools
+# that drive the user's own HyperFrames CLI (heygen-com/hyperframes, Apache-2.0) -
+# `anim_status`, `anim_new`, `anim_scene`, `anim_check`, `anim_snapshot` and
+# `anim_render`. Host-only: a project is a folder in the workspace and the answer
+# is prose plus paths, so there is no route to serve and no browser half to load.
+# The player is `dsh-video`'s tab over `dsh-media`'s Range route, referred to, not
+# re-implemented.
+#
+# Nothing shipped is patched and no core row is disabled: DSH has no video-authoring
+# surface, and HyperFrames is a program the user installs, not an engine this
+# package vendors or downloads. The row never runs `npx` (which downloads a package
+# when it is missing) and sets HYPERFRAMES_NO_TELEMETRY / NO_AUTO_INSTALL /
+# NO_UPDATE_CHECK / NO_OPTIONAL_INSTALL on every child, so a tool call starts no
+# network egress of its own.
+#
+# Nothing for scripts/sync-vendored.ps1: no engine is vendored or forked. The
+# `hyperframes` CLI is the user's, and this package ships the resolver, the argv
+# builder, the project template, the scene writer and the rung ladder.
+- insert:
+    - id: hyperframes
+      name: 'dsh-hyperframes'

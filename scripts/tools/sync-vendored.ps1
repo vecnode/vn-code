@@ -354,6 +354,81 @@ $vendored = @(
                     ) -join "`n")
             }
         )
+    },
+    # The deliverables surface: the changed-files card and the right bar's Review
+    # tab. A picture IS a binary change, so the shipped Review body can only
+    # answer "Binary file; changes cannot be shown" - which is exactly what the
+    # right panel said after a turn regenerated a PNG. This fork draws the image
+    # at its turn-end path instead, in the Review tab and in the card's hover
+    # preview, and names it "Image" where the card counted a binary.
+    #
+    # The Node half is forked too. Disabling the core row (which this package's
+    # bundle layer does) takes its `/api/changes.*` and `/api/present.*` routes
+    # with it, so the fork must serve them. It is the core file verbatim except
+    # for its ONE harness import, inlined because a linked package resolves a
+    # bare specifier from this repository, not from the profile.
+    [pscustomobject]@{
+        Name    = 'dsh-deliverables'
+        Core    = '@deepseek-ai/dsh-client-ui-deliverables'
+        Host    = $true
+        Patches = @(
+            [pscustomobject]@{
+                Label   = 'draw an image change as the picture: the review image helpers'
+                Find    = 'function FileDiff({state,split,wrap,retry,t}){'
+                # One line per element, joined: every statement stays on its own
+                # line so a failure names a line rather than a wall of text.
+                Replace = (@(
+                        'const REVIEW_IMAGE_SUFFIXES=new Set(["png","jpg","jpeg","gif","webp","avif","bmp","ico","svg"]);',
+                        'function reviewImageSuffix(path){const text=String(path===void 0?"":path).replace(/\\/g,"/");const at=text.lastIndexOf("/");const name=at<0?text:text.slice(at+1);const dot=name.lastIndexOf(".");return dot<=0?"":name.slice(dot+1).toLowerCase()}',
+                        'function isReviewImagePath(path){return REVIEW_IMAGE_SUFFIXES.has(reviewImageSuffix(path))}',
+                        'function reviewImageAbsolute(path,cwd){const raw=String(path===void 0?"":path).replace(/\\/g,"/");if(/^(?:[A-Za-z]:\/|\/)/.test(raw))return raw;const base=String(cwd===void 0?"":cwd).replace(/\\/g,"/").replace(/\/+$/,"");const joined=(base===""?raw:base+"/"+raw.replace(/^\.\//,"")).split("/");const parts=[];for(const part of joined){if(part===""&&parts.length===0){parts.push("");continue}if(part===".")continue;if(part===".."){if(parts.length>1)parts.pop();continue}parts.push(part)}return parts.join("/")}',
+                        'function reviewImageUrl(path,cwd){const base=typeof document==="undefined"?"http://dsh.invalid/":document.baseURI;return new URL("api/file?path="+encodeURIComponent(reviewImageAbsolute(path,cwd)),base).href}',
+                        'function ReviewImage({path,cwd}){const [isFailed,setFailed]=(0,react.useState)(false);const [size,setSize]=(0,react.useState)("");const url=reviewImageUrl(path,cwd);if(isFailed)return(0,react_jsx_runtime.jsx)("p",{className:FileDiff_module_css_default.status,children:"This image could not be read from that path."});return(0,react_jsx_runtime.jsxs)("div",{className:FileDiff_module_css_default.root,"data-review-image":true,style:{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:"10px",minHeight:0,overflow:"auto",padding:"16px",flex:"1",width:"100%",boxSizing:"border-box"},children:[(0,react_jsx_runtime.jsx)("img",{src:url,alt:String(path===void 0?"":path),onLoad:event=>{const image=event.currentTarget;setSize(String(image.naturalWidth)+" x "+String(image.naturalHeight))},onError:()=>{setFailed(true)},style:{maxWidth:"100%",maxHeight:"100%",objectFit:"contain",boxShadow:"0 0 0 .5px rgba(0,0,0,.25)"}}),(0,react_jsx_runtime.jsx)("p",{className:FileDiff_module_css_default.status,style:{margin:0},children:(size===""?"":size+" \u00b7 ")+String(path===void 0?"":path)})]})}',
+                        'function FileDiff({state,split,wrap,retry,t}){'
+                    ) -join "`n")
+            },
+            [pscustomobject]@{
+                Label   = 'the review tab shows the picture for a binary image, the shipped comparison otherwise'
+                Find    = 'file!==void 0&&(0,react_jsx_runtime.jsx)(FileDiff,{state:diffState,split,wrap,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}})'
+                Replace = 'file!==void 0&&(file.binary===true&&isReviewImagePath(file.path)?(0,react_jsx_runtime.jsx)(ReviewImage,{path:file.path,cwd:cwd}):(0,react_jsx_runtime.jsx)(FileDiff,{state:diffState,split,wrap,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}}))'
+            },
+            [pscustomobject]@{
+                Label   = 'the changed-file hover preview shows the picture too, once the comparison says binary'
+                Find    = '(0,react_jsx_runtime.jsx)(FileDiff,{state,split:false,wrap:false,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}})'
+                Replace = '((state!==void 0&&state!=="loading"&&state!=="missing"&&state!=="error"&&state.kind==="binary"&&isReviewImagePath(display))?(0,react_jsx_runtime.jsx)(ReviewImage,{path:display,cwd:void 0}):(0,react_jsx_runtime.jsx)(FileDiff,{state,split:false,wrap:false,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}}))'
+            },
+            [pscustomobject]@{
+                Label   = 'the review header counts an image change as an image, not as a binary'
+                Find    = 'if(file.binary===true)return(0,react_jsx_runtime.jsx)(`span`,{className:ReviewTab_module_css_default.label,children:t(`changes.binary`)})'
+                Replace = 'if(file.binary===true)return(0,react_jsx_runtime.jsx)(`span`,{className:ReviewTab_module_css_default.label,children:isReviewImagePath(file.path)?"Image":t(`changes.binary`)})'
+            },
+            [pscustomobject]@{
+                Label   = 'a single-file changed-files card labels an image as an image'
+                Find    = 'singleFile?.binary===true?t(`changes.binary`)'
+                Replace = 'singleFile?.binary===true?(isReviewImagePath(singleFile.path)?"Image":t(`changes.binary`))'
+            },
+            [pscustomobject]@{
+                Label   = 'a changed-files row labels an image as an image'
+                Find    = 'file.binary===true?t(`changes.binary`)'
+                Replace = 'file.binary===true?(isReviewImagePath(file.path)?"Image":t(`changes.binary`))'
+            }
+        )
+        HostPatches = @(
+            [pscustomobject]@{
+                Label   = 'inline remoteErrorOf so the Node half imports no harness package'
+                Find    = 'import { remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";'
+                # A literal here-string: the replacement carries a tab and a
+                # double-quoted body, and PowerShell would read `T(1) + "..."`
+                # as a COMMAND with two arguments (the `+` swallowed), writing an
+                # empty function body.
+                Replace = @'
+/** The marker check `remoteErrorOf` performs, inlined: this fork imports no harness package. */
+function remoteErrorOf(value) {
+	if (typeof value === "object" && value !== null && value.isDSHRemoteError === true && typeof value.code === "string") return value;
+}
+'@
+            }
+        )
     }
 )
 
@@ -491,6 +566,11 @@ foreach ($item in $vendored) {
     # We only rewrite the module-table id: the CSS tag ids and the guide slot id
     # stay the core ones on purpose, so a vendored copy keeps its identity.
     #
+    # FIRST OCCURRENCE ONLY. A bundle may use the same literal as a SLOT id too:
+    # ui-deliverables names its `conversation.chat.turnTail` list entry with it,
+    # and rewriting that would change an occupant other contributions address.
+    # The module-table id is the first thing the factory declares.
+    #
     # The bundle names itself in two spellings across the lines this pack has
     # forked: `id: "<core>"` up to 0.2.0-rc.2, and a template literal
     # (`id:` + backtick + <core> + backtick) from the 0.2.1 line on, which is
@@ -500,14 +580,16 @@ foreach ($item in $vendored) {
     $backtick = [char]96
     $quotedNeedle = 'id: "' + $item.Core + '"'
     $templateNeedle = 'id:' + $backtick + $item.Core + $backtick
-    if ($source.IndexOf($quotedNeedle) -ge 0) {
-        $rewritten = $source.Replace($quotedNeedle, 'id: "' + $item.Name + '"')
-    }
-    elseif ($source.IndexOf($templateNeedle) -ge 0) {
-        $rewritten = $source.Replace($templateNeedle, 'id:' + $backtick + $item.Name + $backtick)
+    $at = $source.IndexOf($quotedNeedle)
+    if ($at -ge 0) {
+        $rewritten = $source.Substring(0, $at) + 'id: "' + $item.Name + '"' + $source.Substring($at + $quotedNeedle.Length)
     }
     else {
-        throw "could not find the module-table id in $sourcePath (layout changed?)"
+        $at = $source.IndexOf($templateNeedle)
+        if ($at -lt 0) {
+            throw "could not find the module-table id in $sourcePath (layout changed?)"
+        }
+        $rewritten = $source.Substring(0, $at) + 'id:' + $backtick + $item.Name + $backtick + $source.Substring($at + $templateNeedle.Length)
     }
 
     # The fork's documented patches, applied in order. A Find that no longer
@@ -571,6 +653,62 @@ $patchLines
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($targetPath, $next, $utf8NoBom)
     Write-Step "$($item.Name): updated from $($item.Core)@$coreVersion ($nextHash)"
+}
+
+# The NODE halves. A fork whose package replaces a core ROW must serve the routes
+# that row registered, so the host file is copied from the same core package and
+# patched the same way. It is a separate loop so a browser bundle that is out of
+# sync in -Check mode cannot hide a host half that drifted too.
+foreach ($item in $vendored) {
+    if (-not $item.Host) { continue }
+    $coreDir = Get-CorePackageDir -Root $coreRoot -CoreName $item.Core
+    $sourcePath = Join-Path (Join-Path $coreDir 'lib') 'index.js'
+    $targetPath = Join-Path (Join-Path (Join-Path (Join-Path $repoRoot 'packages') $item.Name) 'lib') 'index.js'
+    if (-not (Test-Path $sourcePath)) { throw "missing $sourcePath" }
+    if (-not (Test-Path $targetPath)) { throw "missing $targetPath (create the package first)" }
+    $coreVersion = 'unknown'
+    try { $coreVersion = (Get-Content (Join-Path $coreDir 'package.json') -Raw | ConvertFrom-Json).version } catch {}
+
+    $rewritten = [System.IO.File]::ReadAllText($sourcePath, [System.Text.Encoding]::UTF8)
+    $patchLabels = @()
+    foreach ($patch in @($item.HostPatches)) {
+        if ($null -eq $patch) { continue }
+        if ($rewritten.IndexOf($patch.Find) -lt 0) {
+            throw "could not apply the '$($patch.Label)' patch to $sourcePath (layout changed?)"
+        }
+        $rewritten = $rewritten.Replace($patch.Find, $patch.Replace)
+        $patchLabels += $patch.Label
+    }
+    $patchLines = ($patchLabels | ForEach-Object { '//   - ' + $_ }) -join "`n"
+    $banner = @"
+// GENERATED - do not edit by hand.
+//
+// Fork of $($item.Core)@$coreVersion (lib/index.js, the Node half) with these
+// patches from scripts\sync-vendored.ps1:
+$patchLines
+// Its browser half is lib/client.js. The pack's bundle layer disables the core
+// row, so this copy is the one that runs. Re-sync with:
+//   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sync-vendored.ps1
+//
+"@
+    $banner = $banner.Replace("`r`n", "`n")
+    if (-not $banner.EndsWith("`n")) { $banner += "`n" }
+    $next = $banner + $rewritten
+
+    $nextHash = Get-Sha1 -Bytes ([System.Text.Encoding]::UTF8.GetBytes($next))
+    $currentHash = Get-Sha1 -Bytes ([System.IO.File]::ReadAllBytes($targetPath))
+    if ($nextHash -eq $currentHash) {
+        Write-Step "$($item.Name): Node half in sync with $($item.Core)@$coreVersion ($nextHash)"
+        continue
+    }
+    $outOfSync = $true
+    if ($Check) {
+        Write-Step "$($item.Name): Node half OUT OF SYNC (core $coreVersion, $nextHash vs $currentHash)"
+        continue
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($targetPath, $next, $utf8NoBom)
+    Write-Step "$($item.Name): Node half updated from $($item.Core)@$coreVersion ($nextHash)"
 }
 
 if ($Check -and $outOfSync) { exit 1 }

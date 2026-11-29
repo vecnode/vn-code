@@ -1,0 +1,13 @@
+/* The project's base surface. Scene styles live inside their own <template>. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #0b0f17;
+  color: #e5e7eb;
+}
+
+body {
+  font-family: Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,37 @@
+{
+  "name": "dsh-deliverables",
+  "version": "0.1.0-alpha.1",
+  "description": "Deliverables and the turn Review tab: the changed-files card, the presented-file cards and the per-turn review. A GENERATED fork of @deepseek-ai/dsh-client-ui-deliverables (Node and browser halves) whose one patch draws an image change as the picture instead of 'Binary file; changes cannot be shown'. Its bundle layer disables the core row, so this is the copy that runs.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-context-menu"
+      ]
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

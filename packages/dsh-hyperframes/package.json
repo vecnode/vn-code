@@ -1,0 +1,30 @@
+{
+  "name": "dsh-hyperframes",
+  "version": "0.1.0-alpha.1",
+  "description": "Moving figures: six `anim_*` tools over the user's own HyperFrames CLI (heygen-com/hyperframes, Apache-2.0) - `anim_status` (the CLI, Node, a browser and ffmpeg, the four facts that fail independently), `anim_new` (a project that lints clean as written), `anim_scene` (one scene from a figure the pack already produced), `anim_check` (lint, then a real browser audit, findings passed through with the frames around them), `anim_snapshot` (stills and a contact sheet, no encode) and `anim_render` (MP4/WebM/MOV/GIF, ffprobe facts, provenance). A rung ladder stated on every answer - a0-source, a1-lint, a2-checked, a3-stilled, a4-rendered - so 'it rendered' is never printed as 'it is correct'. Three worked UI examples, three skills. Host-only, argv-only, outputs scoped to the session workspace. Zero npm dependencies, no engine bundled, and the child always gets the no-telemetry / no-auto-install / no-update-check env.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "examples",
+    "checks",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "check": "node checks/check-hyperframes.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

@@ -1,0 +1,39 @@
+/* Base document reset for the Chat UI example.
+   Everything that belongs to the mockup lives in compositions/chat.html,
+   inside its <template>, so the scene can be mounted into any host. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0f17;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: "Inter";
+  font-size: 16px;
+  line-height: 1.5;
+  color: #e5e7eb;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+svg {
+  display: block;
+}
