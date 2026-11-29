@@ -63,6 +63,7 @@ import {
   typeById,
 } from './design-kit.js'
 import { checkHtml, extractSvg } from './html-check.js'
+import { buildFigure } from './figure/index.js'
 
 export const name = 'dsh-diagrams'
 
@@ -100,6 +101,8 @@ const RASTER_DPI = 200
  * compile instead of serving a picture the current code would not produce.
  */
 const TIKZ_RENDERER_VERSION = '1'
+/** Bump when the figure layout or emitter changes enough to invalidate cached SVGs. */
+const FIGURE_RENDERER_VERSION = '1'
 /** Files each kind may export. */
 const EXPORT_FORMATS = {
   mermaid: ['mmd', 'md', 'svg', 'png'],
@@ -109,6 +112,9 @@ const EXPORT_FORMATS = {
   // pack does not ship, and reporting a format this host cannot produce would be
   // the plugin lying about its own capability.
   html: ['html', 'svg'],
+  // A figure is compiled on the host to one SVG; the panel rasterises that same
+  // document to PNG in the browser, which is where a rasteriser exists.
+  figure: ['json', 'svg', 'png'],
 }
 /**
  * The two places a diagram can live.
@@ -515,6 +521,57 @@ async function checkAndRecord(deps, scopeKey, entry, { signal, force = false } =
     return { ...verdict, ms: verdict.ms ?? Date.now() - started, artifact: stored ? stored.artifact : null }
   }
 
+  if (entry.kind === 'figure') {
+    // A figure is COMPILED, not parsed: the spec is measured, placed and routed
+    // here on the host, so the artifact the tab draws is the same document the
+    // export carries and the same one the corpus check compares. A spec whose
+    // boxes overlap is an ERROR the model can act on, not a warning.
+    const built = buildFigure(entry.source)
+    const diagnostics = built.diagnostics ?? []
+    const warnings = built.warnings ?? []
+    let artifact = null
+    if (built.svg) {
+      const key = deps.cache.keyFor({
+        kind: 'figure',
+        source: entry.source,
+        engine: 'figure',
+        renderer: 'svg',
+        version: FIGURE_RENDERER_VERSION,
+      })
+      const meta = deps.cache.write(key, {
+        svg: built.svg,
+        meta: {
+          kind: 'figure',
+          rung: built.rung,
+          width: built.width,
+          height: built.height,
+          ms: built.ms,
+          diagnostics: diagnostics.slice(0, 12),
+          stats: built.stats,
+        },
+      })
+      artifact = { hash: key, formats: meta.formats ?? [], width: built.width, height: built.height, engine: 'figure', at: meta.at }
+    }
+    const stored = store.recordVerdict(scopeKey, entry.id, {
+      status: built.status,
+      diagramType: 'figure',
+      diagnostics,
+      warnings,
+      artifact,
+    })
+    return {
+      ok: built.ok,
+      status: built.status,
+      diagramType: 'figure',
+      diagnostics,
+      warnings,
+      artifact: stored ? stored.artifact : artifact,
+      rung: built.rung,
+      stats: built.stats,
+      ms: built.ms ?? Date.now() - started,
+    }
+  }
+
   if (entry.kind === 'html') {
     // A Design document is a whole page this plugin then FRAMES, so its verdict
     // is not "does it parse" but "is it safe to serve and is it a picture".
@@ -736,6 +793,7 @@ const SKILL_FILES = [
   { name: 'mermaid-diagrams', file: '../skills/mermaid-diagrams/SKILL.md' },
   { name: 'tikz-diagrams', file: '../skills/tikz-diagrams/SKILL.md' },
   { name: 'diagram-design', file: '../skills/diagram-design/SKILL.md' },
+  { name: 'paper-figures', file: '../skills/paper-figures/SKILL.md' },
 ]
 
 /**
@@ -830,7 +888,7 @@ export function registerSkills(ctx, log) {
 /** JSON Schema for a diagram id. */
 const ID_SCHEMA = { type: 'string', description: 'The diagram id (lowercase letters, digits and dashes).' }
 /** JSON Schema for a diagram kind. */
-const KIND_SCHEMA = { type: 'string', enum: [...KINDS], description: 'mermaid | tikz | html' }
+const KIND_SCHEMA = { type: 'string', enum: [...KINDS], description: 'mermaid | tikz | html | figure' }
 /**
  * JSON Schema for the scope a diagram lives in - the argument that decides
  * whether a diagram belongs to one chat or to every chat.
@@ -892,6 +950,8 @@ function writeDescription(engines) {
     engineLine,
     '',
     'kind "html": the source is a complete self-contained HTML+SVG document - the shape of the vendored Diagram Design kit, whose 204 examples you can read and insert with `diagram_kit`. It is checked BEFORE it is stored, in two tiers: a SAFETY finding is a refusal (a remote asset, an executable attribute, a forbidden element, or any script that is not the kit\u2019s own motion controller), and a CRAFT finding is only a warning (no accessible SVG, a node budget blown, no dark-theme tokens, no reduced-motion fallback). Start from the kit rather than from a blank page: `diagram_kit({action:"catalog"})`, then `{action:"reference", ref:"style-guide"}`, then either `{action:"insert"}` an example or write your own with `{action:"example"}` in hand.',
+    '',
+    'kind "figure": the source is a JSON SPEC, not a drawing - the host compiles it. `{ "figure": { "preset": "ieee-double", "theme": "paper" }, "blocks": [...], "links": [...] }`. Blocks: rows, columns, panel, text, list, code, strip, node, matrix, badge, legend, rule, spacer, stack. Inline markup: **bold**, `mono`, {tone:text}. A link (leader, arrow, brace) points at a block id and a side: "callout.top", or "strip.meta.bottom" for one segment of a strip. Sizes are POINTS, so a 7pt label is font-size 7. The compile returns GEOMETRY diagnostics (overlap, bounds, a link that names nothing) and warnings (print size, greyscale separation, a code line wider than its pane) - fix until status is ok. Read the `paper-figures` skill first; the reference corpus is `reference/figures/` in this package.',
     '',
     'Pass `id` to replace an existing diagram (check it with diagram_read first); omit it to create a new one, whose id is derived from the title.',
     'Pass `scope: "library"` when the diagram is worth keeping beyond this chat: the library is ONE store every conversation reads, its address (`dsh-resource://diagram/library/<id>`) names no conversation, and any later chat can read it by id alone. Keep scratch diagrams in the conversation (the default) so the shared library stays worth reading.',
@@ -1026,6 +1086,17 @@ export function buildTools(deps) {
             (verdict.counts && verdict.counts.svgs ? ' (' + verdict.counts.svgs + ' accessible SVG, ' + verdict.counts.elements + ' elements)' : '') +
             ', and it is drawing in its own tab.',
         )
+      } else if (entry.kind === 'figure') {
+        const size = verdict.artifact ? verdict.artifact.width + '×' + verdict.artifact.height + 'pt' : 'the page'
+        lines.push(
+          'Compiled to a ' +
+            size +
+            ' vector figure passing the geometry contract (' +
+            (verdict.rung ?? 'f2-paper') +
+            ')' +
+            (verdict.stats && verdict.stats.smallestText ? '; smallest type ' + verdict.stats.smallestText + 'pt' : '') +
+            '. It is drawing in its own tab and can be exported as SVG, PNG or the spec JSON.',
+        )
       } else if (verdict.artifact) {
         lines.push(
           'Compiled with ' +
@@ -1076,7 +1147,7 @@ export function buildTools(deps) {
       required: ['kind', 'source'],
       properties: {
         kind: KIND_SCHEMA,
-        source: { type: 'string', description: 'The complete diagram source: Mermaid text, TikZ/LaTeX, or a self-contained HTML+SVG document for kind "html".' },
+        source: { type: 'string', description: 'The complete diagram source: Mermaid text, TikZ/LaTeX, a self-contained HTML+SVG document for kind "html", or the JSON figure spec for kind "figure".' },
         id: ID_SCHEMA,
         scope: SCOPE_SCHEMA,
         title: { type: 'string', description: 'A short human title; the tab chip and the diagram list show it.' },
@@ -1899,6 +1970,7 @@ function exportName(entry, format) {
  * browser is what rendered it.
  */
 function exportBytes(deps, entry, format, clientData, options = {}) {
+  if (format === 'json' && entry.kind === 'figure') return Buffer.from(entry.source + '\n', 'utf8')
   if (format === 'mmd' || format === 'tex') return Buffer.from(entry.source + '\n', 'utf8')
   // An `html` document exports as the file a person can open in a browser: the
   // SAME composition the panel frames, minus the viewer bridge it has no parent
@@ -1925,7 +1997,7 @@ function exportBytes(deps, entry, format, clientData, options = {}) {
     return Buffer.from('<?xml version="1.0" encoding="UTF-8"?>\n' + styled + '\n', 'utf8')
   }
   if (format === 'md') {
-    const language = entry.kind === 'mermaid' ? 'mermaid' : entry.kind === 'html' ? 'html' : 'latex'
+    const language = entry.kind === 'mermaid' ? 'mermaid' : entry.kind === 'html' ? 'html' : entry.kind === 'figure' ? 'json' : 'latex'
     return Buffer.from('# ' + entry.title + '\n\n```' + language + '\n' + entry.source + '\n```\n', 'utf8')
   }
   if (typeof clientData === 'string' && clientData.length > 0) {
@@ -1934,7 +2006,7 @@ function exportBytes(deps, entry, format, clientData, options = {}) {
     if (bytes.byteLength > MAX_ARTIFACT_BYTES) throw httpError(413, 'TOO_LARGE', 'That image is too large to export.')
     return bytes
   }
-  if (entry.kind === 'tikz' && entry.artifact) {
+  if ((entry.kind === 'tikz' || entry.kind === 'figure') && entry.artifact) {
     const file = format === 'svg' ? 'doc.svg' : format === 'png' ? 'doc.png' : format === 'pdf' ? 'doc.pdf' : null
     if (file) return deps.cache.read(entry.artifact.hash, file)
   }
@@ -2404,3 +2476,6 @@ export function apply(ctx) {
 function message(err) {
   return err && err.message ? String(err.message) : String(err)
 }
+
+
+

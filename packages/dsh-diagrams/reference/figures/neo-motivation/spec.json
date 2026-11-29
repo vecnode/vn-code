@@ -1,0 +1,495 @@
+{
+  "figure": {
+    "preset": "ieee-double",
+    "theme": "paper",
+    "margin": 6,
+    "gap": 6,
+    "size": 6.2,
+    "title": "NEO: native VLM primitives against the modular stack",
+    "caption": "NEO replaces the three discrete choices of a modular VLM (tokenise or embed, tile or encode natively, fuse late or early) with one native primitive stack, and loads the language model into that stack without a separate alignment stage.",
+    "description": "A three-column motivation figure. The left column compares three discrete choices with their native alternatives. The middle column lists the native VLM primitives. The right column shows a modular VLM built from a vision encoder and a language model, a dense or mixture-of-experts language model being loaded into a VLM, and a multi-modal mixed attention matrix."
+  },
+  "blocks": [
+    {
+      "type": "columns",
+      "gap": 8,
+      "children": [
+        {
+          "weight": 29,
+          "block": {
+            "type": "rows",
+            "gap": 6,
+            "children": [
+              {
+                "type": "panel",
+                "id": "card-discrete",
+                "title": "Discrete vs. Continuous",
+                "border": true,
+                "radius": 5,
+                "pad": 7,
+                "gap": 4,
+                "titleSize": 8.2,
+                "children": [
+                  {
+                    "type": "text",
+                    "size": 6.4,
+                    "text": "{warn:✗} Token **Quantize**  ·  {meta:✓} Patch **Embed**"
+                  },
+                  {
+                    "type": "text",
+                    "size": 6,
+                    "tone": "muted",
+                    "text": "one grid cell per token, or one continuous patch vector"
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "id": "card-tile",
+                "title": "Tile vs. Native Resolution",
+                "radius": 5,
+                "pad": 7,
+                "gap": 4,
+                "titleSize": 8.2,
+                "children": [
+                  {
+                    "type": "text",
+                    "size": 6.4,
+                    "text": "{warn:✗} Pre-set **ratios**  ·  {meta:✓} **Native** encode"
+                  },
+                  {
+                    "type": "text",
+                    "size": 6,
+                    "tone": "muted",
+                    "text": "the large image is cut into 1:1 … 1:6 tiles, or read at its own size"
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "id": "card-fusion",
+                "title": "Late vs. Early Fusion",
+                "radius": 5,
+                "pad": 7,
+                "gap": 4,
+                "titleSize": 8.2,
+                "children": [
+                  {
+                    "type": "text",
+                    "size": 6.4,
+                    "text": "{warn:✗} **Modular** VLM  ·  {meta:✓} **Monolithic** VLM"
+                  },
+                  {
+                    "type": "text",
+                    "size": 6,
+                    "tone": "muted",
+                    "text": "text and image meet in an adapter, or from the first layer"
+                  }
+                ]
+              },
+              {
+                "type": "legend",
+                "size": 6,
+                "gap": 10,
+                "items": [
+                  {
+                    "tone": "warn",
+                    "label": "modular choice"
+                  },
+                  {
+                    "tone": "meta",
+                    "label": "native alternative"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "weight": 22,
+          "block": {
+            "type": "panel",
+            "id": "panel-primitives",
+            "title": "Native VLM Primitives",
+            "titleAlign": "center",
+            "radius": 6,
+            "pad": 5,
+            "gap": 4,
+            "titleSize": 7.4,
+            "children": [
+              {
+                "type": "stack",
+                "h": 46,
+                "children": [
+                  {
+                    "x": 2,
+                    "y": 2,
+                    "w": 74,
+                    "h": 18,
+                    "block": {
+                      "type": "node",
+                      "title": "MHNA",
+                      "shape": "rect",
+                      "radius": 2,
+                      "size": 6.2
+                    }
+                  },
+                  {
+                    "x": 2,
+                    "y": 26,
+                    "w": 74,
+                    "h": 16,
+                    "block": {
+                      "type": "node",
+                      "title": "FFN",
+                      "shape": "rect",
+                      "radius": 2,
+                      "size": 6.2
+                    }
+                  },
+                  {
+                    "x": 80,
+                    "y": 4,
+                    "w": 26,
+                    "h": 12,
+                    "block": {
+                      "type": "text",
+                      "size": 6,
+                      "tone": "muted",
+                      "text": "× L"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "list",
+                "size": 5.8,
+                "itemGap": 1,
+                "items": [
+                  "**Dense Model**",
+                  "**2.2B** / **9B** Params",
+                  "**32 × 32** Patch Size",
+                  "**Sinusoidal PE**",
+                  "**Mixed Attention**",
+                  "**Native 3D-RoPE**",
+                  "RoPE θ: **10K + 1M**",
+                  "Layer Num: **40 / 42**",
+                  "Reusable **Pre-Buffer**"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "weight": 49,
+          "block": {
+            "type": "rows",
+            "gap": 6,
+            "children": [
+              {
+                "type": "panel",
+                "id": "panel-modular",
+                "title": "Modular VLMs",
+                "titleAlign": "center",
+                "tone": "accent",
+                "radius": 6,
+                "pad": 5,
+                "gap": 4,
+                "titleSize": 7.6,
+                "children": [
+                  {
+                    "type": "columns",
+                    "gap": 6,
+                    "children": [
+                      {
+                        "weight": 1,
+                        "block": {
+                          "type": "node",
+                          "title": "Vision Encoder",
+                          "shape": "rect",
+                          "radius": 2,
+                          "size": 6.4,
+                          "fill": true
+                        }
+                      },
+                      {
+                        "weight": 1,
+                        "block": {
+                          "type": "node",
+                          "title": "Language Model",
+                          "shape": "rect",
+                          "radius": 2,
+                          "size": 6.4,
+                          "fill": true
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "columns",
+                    "gap": 8,
+                    "children": [
+                      {
+                        "weight": 1,
+                        "block": {
+                          "type": "list",
+                          "size": 5.6,
+                          "itemGap": 0.6,
+                          "items": [
+                            "**Dense Architecture**",
+                            "Parameter: 0.3B, 0.6B, …, 22B",
+                            "Patch Size: 14, **16**, 30, 32",
+                            "Absolute Position Embedding",
+                            "Bi-Directional Attention",
+                            "2D-RoPE or Not",
+                            "RoPE θ: **10000**",
+                            "Head Dim: 64, **128**, 256",
+                            "Layer Num: 6, 12, 24, …, 27"
+                          ]
+                        }
+                      },
+                      {
+                        "weight": 1,
+                        "block": {
+                          "type": "list",
+                          "size": 5.6,
+                          "itemGap": 0.6,
+                          "items": [
+                            "**Dense or MoE** Architecture",
+                            "Parameter: 0.6B, 1.7B, 8B, …, 1043B",
+                            "**QK-Norm** or Not",
+                            "Sliding Window or **Not**",
+                            "Hidden Activation: **SiLU**",
+                            "**Causal-only** Attention",
+                            "**1D-RoPE** or Not",
+                            "RoPE θ: **1000000**",
+                            "Head Dim: **128**, 192, 256",
+                            "Layer Num: 28, 32, …, 64, 89"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columns",
+                "gap": 6,
+                "children": [
+                  {
+                    "weight": 1,
+                    "block": {
+                      "type": "panel",
+                      "id": "panel-load",
+                      "title": "1. Seamlessly Load LLMs",
+                      "tone": "link",
+                      "radius": 6,
+                      "pad": 5,
+                      "gap": 4,
+                      "titleSize": 7,
+                      "children": [
+                        {
+                          "type": "columns",
+                          "gap": 14,
+                          "children": [
+                            {
+                              "weight": 1,
+                              "block": {
+                                "type": "node",
+                                "id": "n-llm",
+                                "title": "LLM",
+                                "w": 46,
+                                "h": 20,
+                                "tone": "link",
+                                "radius": 3,
+                                "size": 7
+                              }
+                            },
+                            {
+                              "weight": 1,
+                              "block": {
+                                "type": "node",
+                                "id": "n-vlm",
+                                "title": "VLM",
+                                "w": 46,
+                                "h": 26,
+                                "tone": "ink",
+                                "radius": 3,
+                                "size": 7
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "size": 5.6,
+                          "tone": "muted",
+                          "text": "the language model's weights are loaded into the native stack; no alignment stage is trained first"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "weight": 1,
+                    "block": {
+                      "type": "panel",
+                      "id": "panel-attention",
+                      "title": "2. Multi-Modal Mixed Attention",
+                      "radius": 6,
+                      "pad": 5,
+                      "gap": 4,
+                      "titleSize": 7,
+                      "children": [
+                        {
+                          "type": "matrix",
+                          "id": "attn",
+                          "rows": 8,
+                          "cols": 8,
+                          "cell": 6,
+                          "gap": 0.8,
+                          "labelSize": 5.6,
+                          "rowLabels": [
+                            "img",
+                            "txt1",
+                            "txt2",
+                            "",
+                            "",
+                            "",
+                            "",
+                            ""
+                          ],
+                          "colLabels": [
+                            "1",
+                            "2",
+                            "3",
+                            "4",
+                            "5",
+                            "6",
+                            "7",
+                            "8"
+                          ],
+                          "cells": [
+                            {
+                              "r": 0,
+                              "c": 0,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 0,
+                              "c": 1,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 0,
+                              "c": 2,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 1,
+                              "c": 0,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 1,
+                              "c": 1,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 1,
+                              "c": 2,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 2,
+                              "c": 0,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 2,
+                              "c": 1,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 2,
+                              "c": 2,
+                              "tone": "meta"
+                            },
+                            {
+                              "r": 3,
+                              "c": 3,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 3,
+                              "c": 4,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 4,
+                              "c": 4,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 4,
+                              "c": 5,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 5,
+                              "c": 5,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 5,
+                              "c": 6,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 6,
+                              "c": 6,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 6,
+                              "c": 7,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 7,
+                              "c": 7,
+                              "tone": "link"
+                            },
+                            {
+                              "r": 7,
+                              "c": 3,
+                              "tone": "link"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "size": 5.6,
+                          "tone": "muted",
+                          "text": "{meta:frame-wise bi-directional} inside the vision encoder, {link:causal} inside the language model"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "kind": "arrow",
+      "from": "n-llm.right",
+      "to": "n-vlm.left",
+      "tone": "muted",
+      "out": 3
+    }
+  ]
+}
