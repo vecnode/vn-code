@@ -1,0 +1,26 @@
+/* Base document reset for the root composition.
+   The canvas colour lives on the scene's #root, not here: a linked sheet
+   must not style a scene root by id. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #070B12;
+  color: #F1F5F9;
+  font-family: Inter;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+img,
+svg {
+  display: block;
+}
+
+body {
+  overflow: hidden;
+}

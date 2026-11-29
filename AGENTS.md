@@ -68,7 +68,9 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
 
 - `packages/<bundle>/` — one standalone bundle per plugin, each with its own
   one-page README: `dsh-vn-master` (final layer), `dsh-rightbar` +
-  `dsh-rightbar-files` (the right bar and its Files tab), `dsh-editor`,
+  `dsh-rightbar-files` (the right bar and its Files tab), `dsh-deliverables`
+  (the turn's changed-files card and Review tab, forked so an image change is
+  drawn as the picture instead of the binary-diff sentence), `dsh-editor`,
   `dsh-gittree` (History), `dsh-image`, `dsh-image-upscale` (Real-ESRGAN over the
   Python and torch the machine already has: four `upscale_*` tools, a NEW file per
   image and never the original, a manifest batch that is a dry run by default, and a
@@ -173,12 +175,12 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
 - A package may carry its OWN checks under `packages/<name>/checks/`, run with
   `npm run check` in that folder. They travel with the package (which is what
   makes them useful outside this repository) and they are ADDITIONAL to
-  `scripts/checks/`, never a replacement for it: today twelve packages ship their
+  `scripts/checks/`, never a replacement for it: today thirteen packages ship their
   own (`dsh-supercollider` with four checks, `dsh-research` with seven,
   `dsh-rust-dev` with two, plus `dsh-diagrams`, `dsh-frontend-craft`,
   `dsh-proto-lab`, `dsh-ocr`, `dsh-wsl`, `dsh-docker`, `dsh-ollama`,
-  `dsh-image-upscale` and `dsh-comfyui`), and the pack-wide checks still own the
-  routes, the bundle and the manifest.
+  `dsh-deliverables`, `dsh-image-upscale` and `dsh-comfyui`), and the pack-wide
+  checks still own the routes, the bundle and the manifest.
 - `scripts/` — the launcher (`run-web.*`), and four folders: `console/` (the shared
   console layer), `setup/` (install and uninstall, which a fresh machine runs once),
   `tools/` (maintainer-only: the fork re-sync for the client bundles this pack vendors)

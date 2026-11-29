@@ -1,0 +1,999 @@
+<template>
+  <style>
+    #root,
+    #root * {
+      box-sizing: border-box;
+    }
+
+    /* The scene root is styled by id: it is mounted into a host document that
+       already has its own #root, and a class here would be a moving target. */
+    #root {
+      --bg: #0b0f17;
+      --panel: #0f172a;
+      --panel-2: #111c33;
+      --line: rgba(255, 255, 255, 0.08);
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #7dd3fc;
+      --accent-2: #a78bfa;
+      --ok: #34d399;
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter";
+      font-size: 18px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .stage {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(
+        1180px 620px at 50% -8%,
+        rgba(125, 211, 252, 0.07),
+        rgba(125, 211, 252, 0) 68%
+      );
+    }
+
+    /* ── app frame ───────────────────────────────────────────── */
+    .app {
+      position: absolute;
+      left: 120px;
+      top: 96px;
+      width: 1680px;
+      height: 888px;
+      display: flex;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--panel);
+      box-shadow:
+        0 24px 70px rgba(0, 0, 0, 0.42),
+        0 1px 0 rgba(255, 255, 255, 0.04) inset;
+    }
+
+    /* ── sidebar ─────────────────────────────────────────────── */
+    .sidebar {
+      flex: 0 0 300px;
+      width: 300px;
+      display: flex;
+      flex-direction: column;
+      padding: 22px 18px 20px;
+      background: #0c1425;
+      border-right: 1px solid var(--line);
+    }
+
+    .sb-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      flex: 0 0 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid rgba(125, 211, 252, 0.28);
+      border-radius: 9px;
+      background: rgba(125, 211, 252, 0.1);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .brand-name {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      margin-top: 2px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.2;
+    }
+
+    .new-btn {
+      width: 28px;
+      height: 28px;
+      flex: 0 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--panel-2);
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .sb-search {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 38px;
+      margin-top: 18px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .sb-search svg {
+      width: 13px;
+      height: 13px;
+      flex: 0 0 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.4;
+    }
+
+    .sb-label {
+      margin: 22px 4px 9px;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .threads {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .thread-row {
+      padding: 9px 11px;
+      border: 1px solid transparent;
+      border-radius: 14px;
+    }
+
+    .thread-row.active {
+      border-color: rgba(125, 211, 252, 0.2);
+      background: var(--panel-2);
+    }
+
+    .thread-title {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
+    }
+
+    .thread-row.active .thread-title {
+      color: #f8fafc;
+    }
+
+    .thread-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .thread-snip {
+      min-width: 0;
+      font-size: 12px;
+      line-height: 1.2;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .thread-time {
+      flex: 0 0 auto;
+      font-size: 11px;
+      line-height: 1.2;
+      color: var(--muted);
+    }
+
+    .sb-account {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: auto;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .acct-name {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.25;
+    }
+
+    .acct-sub {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.25;
+    }
+
+    /* ── avatars ─────────────────────────────────────────────── */
+    .avatar {
+      width: 32px;
+      height: 32px;
+      flex: 0 0 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .avatar.as {
+      border-color: rgba(125, 211, 252, 0.3);
+      background: rgba(125, 211, 252, 0.1);
+      color: var(--accent);
+    }
+
+    .avatar.me {
+      border-color: rgba(167, 139, 250, 0.32);
+      background: rgba(167, 139, 250, 0.13);
+      color: #ddd6fe;
+    }
+
+    .avatar.sm {
+      width: 28px;
+      height: 28px;
+      flex: 0 0 28px;
+      border-radius: 8px;
+      font-size: 10px;
+    }
+
+    /* ── main column ─────────────────────────────────────────── */
+    .main {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+    }
+
+    .topbar {
+      flex: 0 0 84px;
+      height: 84px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 40px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .topbar .avatar {
+      width: 36px;
+      height: 36px;
+      flex: 0 0 36px;
+      border-radius: 10px;
+      font-size: 12px;
+    }
+
+    .tb-text {
+      min-width: 0;
+    }
+
+    .tb-title {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      white-space: nowrap;
+      color: #f8fafc;
+    }
+
+    .tb-sub {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 5px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.2;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      flex: 0 0 7px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14);
+    }
+
+    .tb-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-left: auto;
+    }
+
+    .btn-ghost {
+      display: flex;
+      align-items: center;
+      height: 34px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .kebab {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+
+    .kebab i {
+      display: block;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    /* ── conversation ────────────────────────────────────────── */
+    .conv {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 26px;
+      padding: 28px 40px 10px;
+      overflow: hidden;
+    }
+
+    .day {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .day::before,
+    .day::after {
+      content: "";
+      flex: 1 1 auto;
+      height: 1px;
+      background: var(--line);
+    }
+
+    .msg {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+
+    .msg.user {
+      justify-content: flex-end;
+    }
+
+    .msg-body {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+      max-width: 800px;
+    }
+
+    .bubble {
+      width: fit-content;
+      max-width: 720px;
+      padding: 16px 22px;
+      border-radius: 16px;
+      font-size: 18px;
+      line-height: 1.55;
+      letter-spacing: -0.005em;
+    }
+
+    .bubble.user {
+      border: 1px solid rgba(167, 139, 250, 0.22);
+      border-bottom-right-radius: 6px;
+      background: rgba(167, 139, 250, 0.13);
+      color: #ede9fe;
+    }
+
+    .bubble.as {
+      border: 1px solid var(--line);
+      border-bottom-left-radius: 6px;
+      background: var(--panel-2);
+      color: var(--text);
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      opacity: 0;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono";
+      font-size: 16px;
+      letter-spacing: -0.01em;
+      color: var(--accent-2);
+    }
+
+    /* Sits exactly where the answer bubble will be: the pill fades out at 4.4 s
+       and the bubble fades in on the same 32 px baseline, so nothing jumps. */
+    .typing {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      height: 44px;
+      padding: 0 18px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--panel-2);
+    }
+
+    .dot {
+      display: block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0.35;
+    }
+
+    .code-card {
+      width: 452px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--bg);
+      opacity: 0;
+    }
+
+    .cc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px 0;
+    }
+
+    .cc-lang {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .copy-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0;
+    }
+
+    .copy-pill svg {
+      width: 11px;
+      height: 11px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.4;
+    }
+
+    .code-body {
+      padding: 12px 18px 16px;
+      font-family: "JetBrains Mono";
+      font-size: 15px;
+      line-height: 1.75;
+      color: var(--text);
+    }
+
+    .cl {
+      display: flex;
+      gap: 14px;
+    }
+
+    .ln {
+      width: 10px;
+      flex: 0 0 10px;
+      text-align: right;
+      color: rgba(148, 163, 184, 0.8);
+    }
+
+    .kw {
+      color: var(--accent);
+    }
+
+    /* ── composer ────────────────────────────────────────────── */
+    .composer {
+      flex: 0 0 104px;
+      padding: 16px 40px 24px;
+      opacity: 0;
+    }
+
+    .input-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 64px;
+      padding: 0 10px 0 22px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel-2);
+    }
+
+    .ph {
+      flex: 1 1 auto;
+      font-size: 15px;
+      color: var(--muted);
+    }
+
+    .kbd {
+      flex: 0 0 auto;
+      padding: 3px 7px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+    }
+
+    .send {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      flex: 0 0 44px;
+      border-radius: 50%;
+    }
+
+    .send-layer {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+    }
+
+    .send-layer svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .send-dim {
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--muted);
+    }
+
+    .send-lit {
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #071019;
+      opacity: 0;
+    }
+
+    /* ── toast ───────────────────────────────────────────────── */
+    .toast {
+      position: absolute;
+      top: 102px;
+      right: 40px;
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 18px 12px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      background: #131f36;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+    }
+
+    .toast-ic {
+      width: 24px;
+      height: 24px;
+      flex: 0 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid rgba(52, 211, 153, 0.3);
+      border-radius: 50%;
+      background: rgba(52, 211, 153, 0.14);
+      color: var(--ok);
+    }
+
+    .toast-ic svg {
+      width: 12px;
+      height: 12px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .toast-msg {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: -0.005em;
+      color: var(--text);
+    }
+  </style>
+  <div id="root" data-composition-id="chat" data-width="1920" data-height="1080">
+    <div class="stage" id="stage"></div>
+
+    <div class="app" id="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="sb-head" id="sb-head">
+          <div class="brand">
+            <div class="brand-mark" id="brand-mark">A</div>
+            <div>
+              <div class="brand-name">Assistant</div>
+              <div class="brand-sub">Personal workspace</div>
+            </div>
+          </div>
+          <div class="new-btn" id="new-btn">+</div>
+        </div>
+
+        <div class="sb-search" id="sb-search">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.2"></circle>
+            <path d="M10.2 10.2 13.5 13.5"></path>
+          </svg>
+          <span>Search threads</span>
+        </div>
+
+        <div class="sb-label" id="sb-label">Threads</div>
+
+        <div class="threads" id="threads">
+          <div class="thread-row active" id="thread-1">
+            <div class="thread-title">Postgres migration plan</div>
+            <div class="thread-meta">
+              <span class="thread-snip">4 steps, all reversible</span>
+              <span class="thread-time">2m</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-2">
+            <div class="thread-title">Flaky checkout test</div>
+            <div class="thread-meta">
+              <span class="thread-snip">Race in the mock server</span>
+              <span class="thread-time">18m</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-3">
+            <div class="thread-title">Auth middleware refactor</div>
+            <div class="thread-meta">
+              <span class="thread-snip">Token rotation, step one</span>
+              <span class="thread-time">1h</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-4">
+            <div class="thread-title">Edge cache invalidation</div>
+            <div class="thread-meta">
+              <span class="thread-snip">Purge on write, not on read</span>
+              <span class="thread-time">3h</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-5">
+            <div class="thread-title">Q4 roadmap draft</div>
+            <div class="thread-meta">
+              <span class="thread-snip">Three bets, one page</span>
+              <span class="thread-time">Yesterday</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-6">
+            <div class="thread-title">Vector store evaluation</div>
+            <div class="thread-meta">
+              <span class="thread-snip">pgvector vs. Qdrant</span>
+              <span class="thread-time">Mon</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-7">
+            <div class="thread-title">Onboarding copy review</div>
+            <div class="thread-meta">
+              <span class="thread-snip">Step 2 is still vague</span>
+              <span class="thread-time">Last week</span>
+            </div>
+          </div>
+          <div class="thread-row" id="thread-8">
+            <div class="thread-title">Sentry alert triage</div>
+            <div class="thread-meta">
+              <span class="thread-snip">Noise from one route</span>
+              <span class="thread-time">2w</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sb-account" id="sb-account">
+          <div class="avatar me sm" id="acct-avatar">AL</div>
+          <div>
+            <div class="acct-name">Ana Lima</div>
+            <div class="acct-sub">Pro plan</div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main" id="main">
+        <header class="topbar" id="topbar">
+          <div class="avatar as" id="top-avatar">AI</div>
+          <div class="tb-text">
+            <div class="tb-title" id="tb-title">Postgres migration plan</div>
+            <div class="tb-sub" id="tb-sub">
+              <span class="status-dot" id="status-dot"></span>
+              Assistant · online
+            </div>
+          </div>
+          <div class="tb-actions" id="tb-actions">
+            <div class="btn-ghost" id="btn-share">Share</div>
+            <div class="kebab" id="kebab"><i></i><i></i><i></i></div>
+          </div>
+        </header>
+
+        <section class="conv" id="conv">
+          <div class="day" id="day-divider">Today</div>
+
+          <div class="msg user" id="msg-user">
+            <div class="bubble user" id="user-bubble">
+              We’re adding soft deletes to the <span class="mono">users</span> table. Can you
+              outline a safe migration plan?
+            </div>
+            <div class="avatar me" id="user-avatar">AL</div>
+          </div>
+
+          <div class="msg assistant" id="msg-assistant">
+            <div class="avatar as" id="as-avatar">AI</div>
+            <div class="msg-body" id="answer-body">
+              <div class="typing" id="typing">
+                <span class="dot" id="dot-1"></span>
+                <span class="dot" id="dot-2"></span>
+                <span class="dot" id="dot-3"></span>
+              </div>
+
+              <div class="bubble as" id="answer-bubble"><span id="answer-text"></span></div>
+
+              <div class="code-card" id="code-card">
+                <div class="cc-head" id="cc-head">
+                  <div class="cc-lang">SQL</div>
+                  <div class="copy-pill" id="copy-pill">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="5.6" y="5.6" width="7.9" height="7.9" rx="1.6"></rect>
+                      <path d="M10.5 5.6V3.9a1.4 1.4 0 0 0-1.4-1.4H3.9a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h1.7"></path>
+                    </svg>
+                    Copy
+                  </div>
+                </div>
+                <div class="code-body" id="code-body">
+                  <div class="cl">
+                    <span class="ln">1</span>
+                    <span><span class="kw">ALTER TABLE</span> users</span>
+                  </div>
+                  <div class="cl">
+                    <span class="ln">2</span>
+                    <span>  <span class="kw">ADD COLUMN</span> deleted_at timestamptz;</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="composer" id="composer">
+          <div class="input-bar" id="input-bar">
+            <div class="ph" id="composer-ph">Ask a follow-up…</div>
+            <div class="kbd" id="composer-kbd">⌘K</div>
+            <div class="send" id="send-btn">
+              <span class="send-layer send-dim" id="send-dim">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 19V5"></path>
+                  <path d="M5 12l7-7 7 7"></path>
+                </svg>
+              </span>
+              <span class="send-layer send-lit" id="send-lit">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 19V5"></path>
+                  <path d="M5 12l7-7 7 7"></path>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </footer>
+      </main>
+
+      <div class="toast" id="toast">
+        <span class="toast-ic" id="toast-ic">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3.5 8.4 6.4 11.3 12.5 5.1"></path>
+          </svg>
+        </span>
+        <span class="toast-msg" id="toast-msg">Reply generated · 1.2s</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const ANSWER =
+      "Yes — four steps, each reversible:\n" +
+      "1. Add deleted_at as nullable, backfill in 5k batches.\n" +
+      "2. Dual-write from the API, then replay the last 24h.\n" +
+      "3. Flip reads behind a flag and watch p99 for a day.\n" +
+      "4. Drop the old column one deploy later.";
+
+    const tl = gsap.timeline({ paused: true });
+    const stream = { n: 0 };
+    const answerText = document.getElementById("answer-text");
+
+    /* 0.0–0.6 — the app shell settles into place. It starts VISIBLE: frame 0 of a
+       film is its thumbnail, and a black first frame is an empty cover. */
+    tl.fromTo(
+      "#app-shell",
+      { opacity: 0.88, y: 12 },
+      { opacity: 1, y: 0, duration: 0.6, ease: "power2.out" },
+      0
+    );
+
+    /* 0.6–1.8 — eight thread rows stagger in from x:-8; row 1 stays active. */
+    tl.fromTo(
+      ".thread-row",
+      { opacity: 0, x: -8 },
+      { opacity: 1, x: 0, duration: 0.34, ease: "power2.out", stagger: 0.12 },
+      0.6
+    );
+
+    /* 1.8–3.2 — the user's message rises in on the right. */
+    tl.fromTo(
+      "#msg-user",
+      { opacity: 0, y: 16 },
+      { opacity: 1, y: 0, duration: 0.62, ease: "power3.out" },
+      1.8
+    );
+
+    /* 3.2–4.4 — the answer row appears; three dots pulse on finite tweens,
+       staggered by 0.14 s so the eye reads a wave rather than a blink. */
+    tl.fromTo("#msg-assistant", { opacity: 0 }, { opacity: 1, duration: 0.22, ease: "power2.out" }, 3.2);
+
+    tl.fromTo(
+      "#dot-1",
+      { scale: 0.7, opacity: 0.35 },
+      { scale: 1, opacity: 1, duration: 0.16, ease: "sine.inOut" },
+      3.34
+    )
+      .to("#dot-1", { scale: 0.7, opacity: 0.35, duration: 0.16, ease: "sine.inOut" }, 3.5)
+      .to("#dot-1", { scale: 1, opacity: 1, duration: 0.16, ease: "sine.inOut" }, 3.66);
+
+    tl.fromTo(
+      "#dot-2",
+      { scale: 0.7, opacity: 0.35 },
+      { scale: 1, opacity: 1, duration: 0.16, ease: "sine.inOut" },
+      3.48
+    )
+      .to("#dot-2", { scale: 0.7, opacity: 0.35, duration: 0.16, ease: "sine.inOut" }, 3.64)
+      .to("#dot-2", { scale: 1, opacity: 1, duration: 0.16, ease: "sine.inOut" }, 3.8);
+
+    tl.fromTo(
+      "#dot-3",
+      { scale: 0.7, opacity: 0.35 },
+      { scale: 1, opacity: 1, duration: 0.16, ease: "sine.inOut" },
+      3.62
+    )
+      .to("#dot-3", { scale: 0.7, opacity: 0.35, duration: 0.16, ease: "sine.inOut" }, 3.78)
+      .to("#dot-3", { scale: 1, opacity: 1, duration: 0.16, ease: "sine.inOut" }, 3.94);
+
+    tl.to("#typing", { opacity: 0, y: -4, duration: 0.18, ease: "power2.in" }, 4.22);
+
+    /* 4.4–8.0 — the answer streams: one tween on a plain object, and the text is
+       a pure function of the playhead, so any seek order renders the same frame. */
+    tl.fromTo(
+      "#answer-bubble",
+      { opacity: 0, y: 10 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" },
+      4.4
+    );
+
+    tl.to(
+      stream,
+      {
+        n: ANSWER.length,
+        duration: 3.6,
+        ease: "none",
+        onUpdate: function () {
+          answerText.textContent = ANSWER.slice(0, Math.floor(stream.n));
+        }
+      },
+      4.4
+    );
+
+    /* 8.0–9.4 — the SQL card fades in under the answer, then its Copy pill. */
+    tl.fromTo(
+      "#code-card",
+      { opacity: 0, y: 12 },
+      { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" },
+      8.0
+    );
+
+    tl.fromTo(
+      "#copy-pill",
+      { opacity: 0, scale: 0.92 },
+      { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out" },
+      8.5
+    );
+
+    /* 9.4–10.6 — the composer slides up, then the send button lights. */
+    tl.fromTo(
+      "#composer",
+      { opacity: 0, y: 28 },
+      { opacity: 1, y: 0, duration: 0.52, ease: "power3.out" },
+      9.4
+    );
+
+    tl.fromTo("#send-btn", { scale: 0.92 }, { scale: 1, duration: 0.34, ease: "back.out(2)" }, 9.86);
+
+    tl.fromTo("#send-lit", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power2.out" }, 9.9);
+
+    /* 10.6–12.0 — the toast confirms the reply and the layout holds still. */
+    tl.fromTo(
+      "#toast",
+      { opacity: 0, y: -10, scale: 0.98 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" },
+      10.6
+    );
+
+    window.__timelines = window.__timelines || {};
+    window.__timelines["chat"] = tl;
+  </script>
+</template>

@@ -1,0 +1,22 @@
+# dsh-deliverables bundle layer (alpha).
+#
+# The pack owns the surface that answers "what changed this turn": the
+# changed-files card under a closing reply, the presented-file cards, and the
+# Review tab in the right bar. This layer hard-disables the shipped
+# `ui-deliverables` row - the Node half (the `/api/changes.*` and
+# `/api/present.*` routes) and the browser half (the tab type, the card and the
+# review body) - and inserts the pack's own row instead, which carries a
+# generated fork of that package.
+#
+# WHY A FORK: the Review tab refuses a binary change with one sentence,
+# "Binary file; changes cannot be shown", and a PNG or a JPEG is binary. The
+# only way to draw the picture is to replace that body, and the body belongs to
+# this package: disabling the row is what makes exactly one copy run. The patch
+# list (and the re-sync command) live in scripts/tools/sync-vendored.ps1; the
+# vendored files are generated and must never be hand-edited.
+- id: ui-deliverables
+  disabled: true
+
+- insert:
+    - id: deliverables
+      name: 'dsh-deliverables'

@@ -48,6 +48,22 @@
         "@deepseek-ai/dsh-client-ui-sidebar-files"
       ]
     },
+    "dsh-deliverables": {
+      "version": "0.1.0-alpha.1",
+      "rows": [
+        "deliverables"
+      ],
+      "disablesRows": [
+        "ui-deliverables"
+      ],
+      "vendoredPatches": 7,
+      "role": "Deliverables and the turn Review tab: a GENERATED fork of @deepseek-ai/dsh-client-ui-deliverables (its Node half and its browser half) whose one behavior change is that a binary image change is drawn as the picture - in the Review tab and in the changed-files card's hover preview - instead of 'Binary file; changes cannot be shown', and counted as Image where the card said binary. The shipped row is disabled by this package's layer, so this is the copy that runs; six browser patches and one inlined import in the Node half, all in scripts/tools/sync-vendored.ps1. A text diff, a deleted image and every non-image binary keep the shipped behavior. See packages/dsh-deliverables/README.md.",
+      "uses": [
+        "dsh-rightbar (the tab registry and the keyed pane seat)",
+        "@deepseek-ai/dsh-client-ui-deliverables (the package it forks; the core row is disabled, the vendored copy is the one that runs)",
+        "the harness's own /api/changes.* and /api/present.* routes (re-served by the fork's Node half) and /api/file for the picture"
+      ]
+    },
     "dsh-editor": {
       "version": "0.1.0-alpha.16",
       "rows": [
@@ -416,6 +432,27 @@
       ],
       "vendors": [
         "NOTHING is vendored, downloaded or installed: DeckCraft is the user's app, and this package ships the argv builder, the command-list parser and the output scope"
+      ]
+    },
+    "dsh-hyperframes": {
+      "version": "0.1.0-alpha.1",
+      "rows": [
+        "hyperframes"
+      ],
+      "rowOverrides": [],
+      "role": "Moving figures: six `anim_*` tools over the user's own HyperFrames CLI (heygen-com/hyperframes, Apache-2.0) - `anim_status` (the CLI, Node, a browser and ffmpeg, the four facts that fail independently, read BY NAME out of `doctor --json` because its top-level ok is false whenever an optional extra such as whisper or Docker is missing), `anim_new` (a project that lints clean as written: the root registers its own paused timeline, which is the `missing_timeline_registry` error otherwise), `anim_scene` (one scene from a figure the pack already produced - HyperFrames has no TeX, no chart library and no bundled math font), `anim_check` (lint, then a real browser audit, findings passed through as the CLI wrote them with the frames around them; a `browserSkipped: true` report is NOT a pass), `anim_snapshot` (stills and a contact sheet copied into the project, no encode) and `anim_render` (MP4/WebM/MOV/GIF, ffprobe facts, the CLI's provenance tags, and a refusal when this conversation's last check found errors). A rung ladder stated on every answer - a0-source, a1-lint, a2-checked, a3-stilled, a4-rendered - so 'it rendered' is never printed as 'it is correct'. Three worked UI examples (dashboard, chat, SaaS landing) and three skills. Host-only: one row, no route, no browser half, zero npm dependencies, no bundled engine. See packages/dsh-hyperframes/README.md.",
+      "uses": [
+        "@deepseek-ai/dsh-tools (the registry the six tools are registered into)",
+        "the user's own HyperFrames CLI on PATH or `DSH_HYPERFRAMES_CLI`; a copy an earlier npx run already extracted into the npx cache is used as a fallback, run through this Node - the row never runs npx",
+        "ffmpeg, resolved by dsh-media's own rules (DSH_MEDIA_FFMPEG, then PATH, then $DSH_HOME/dsh-media/bin/<platform>-<arch>/) and PREPENDED to the child's PATH, because the CLI has no ffmpeg-path variable",
+        "a Chromium-family browser this host already has, named through HYPERFRAMES_BROWSER_PATH so none is downloaded"
+      ],
+      "requires": [
+        "HyperFrames installed by the user (`npm install --global hyperframes`, Node >= 22) - `anim_status` names the line and stops; without it the tools answer a0-source and say why",
+        "a Chromium-family browser for anim_check, anim_snapshot and anim_render, and ffmpeg for the render - lint and authoring need neither"
+      ],
+      "vendors": [
+        "NOTHING is vendored, downloaded or installed: HyperFrames is the user's program, and this package ships the resolver, the argv builder, the child env policy, the project template, the scene writer and the rung ladder. The three examples are this package's own HTML."
       ]
     },
     "dsh-wsl": {
