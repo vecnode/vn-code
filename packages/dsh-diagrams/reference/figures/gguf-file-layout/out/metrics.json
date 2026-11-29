@@ -1,0 +1,17 @@
+{
+  "width": 516,
+  "height": 337,
+  "stats": {
+    "blocks": 24,
+    "links": 4,
+    "tones": [
+      "soft",
+      "ink",
+      "meta",
+      "tensor"
+    ],
+    "smallestText": 6.2,
+    "preset": "ieee-double",
+    "caption": "A GGUF file is a header of four little-endian fields (24 bytes), followed by the metadata key-value pairs, the tensor descriptors, and the tensor data. A tensor descriptor's offset field points into the tensor data at the end of the file."
+  }
+}

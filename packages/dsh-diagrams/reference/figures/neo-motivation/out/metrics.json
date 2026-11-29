@@ -1,0 +1,19 @@
+{
+  "width": 516,
+  "height": 245,
+  "stats": {
+    "blocks": 64,
+    "links": 1,
+    "tones": [
+      "muted",
+      "warn",
+      "meta",
+      "accent",
+      "link",
+      "ink"
+    ],
+    "smallestText": 5.6,
+    "preset": "ieee-double",
+    "caption": "NEO replaces the three discrete choices of a modular VLM (tokenise or embed, tile or encode natively, fuse late or early) with one native primitive stack, and loads the language model into that stack without a separate alignment stage."
+  }
+}

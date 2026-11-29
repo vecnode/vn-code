@@ -122,6 +122,7 @@ window.__ModuleLoader__.load({
     function kindLabel(kind) {
       if (kind === 'tikz') return 'TikZ'
       if (kind === 'html') return 'Design'
+      if (kind === 'figure') return 'Figure'
       return 'Mermaid'
     }
     /** Client services, all resolved lazily (none of them is required to draw). */
@@ -1122,7 +1123,7 @@ function tabInfoNow(props) {
         .slice(0, 8)
     }
 
-    /** A TikZ picture: the host compiled it, so fetch the artifact and show it. */
+    /** A compiled picture (TikZ or a figure): the host built it, so fetch the artifact and show it. */
     function TikzPicture(props) {
       const sessionId = props.sessionId
       const diagramId = props.diagramId
@@ -1190,7 +1191,7 @@ function tabInfoNow(props) {
           diagramId,
           revision,
           {
-            kind: 'tikz',
+            kind: props.kind === 'figure' ? 'figure' : 'tikz',
             ok: !state.error,
             phase: state.error ? 'artifact' : null,
             error: state.error,
@@ -1308,13 +1309,14 @@ function tabInfoNow(props) {
 
     /** One picture, dispatched by kind. */
     function Picture(props) {
-      if (props.kind === 'tikz') {
+      if (props.kind === 'tikz' || props.kind === 'figure') {
         return h(TikzPicture, {
           sessionId: props.sessionId,
           diagramId: props.diagramId,
           revision: props.revision,
           scope: props.scope,
           format: 'svg',
+          kind: props.kind,
           alt: props.title,
         })
       }
@@ -1458,7 +1460,7 @@ function tabInfoNow(props) {
     function metaLine(entry) {
       if (!entry) return ''
       const parts = []
-      if (entry.kind) parts.push(entry.kind === 'tikz' ? 'TikZ' : 'Mermaid')
+      if (entry.kind) parts.push(entry.kind === 'tikz' ? 'TikZ' : entry.kind === 'figure' ? 'Figure' : entry.kind === 'html' ? 'Design' : 'Mermaid')
       if (entry.diagramType) parts.push(entry.diagramType)
       if (typeof entry.lines === 'number') parts.push(entry.lines + (entry.lines === 1 ? ' line' : ' lines'))
       if (entry.artifact && entry.artifact.pages) parts.push(entry.artifact.pages + (entry.artifact.pages === 1 ? ' page' : ' pages'))
@@ -1833,6 +1835,14 @@ function tabInfoNow(props) {
               const svg = await mermaidSvgNow(entry.source, dark)
               data = format === 'png' ? await svgToPng(svg, 2) : base64Utf8(svg)
             }
+            // A figure is compiled on the host to one SVG; the PNG is rasterised
+            // HERE, because a canvas is the one rasteriser this pack has.
+            if (entry.kind === 'figure' && format === 'png') {
+              const url = ARTIFACT_ROUTE + '?session=' + encodeURIComponent(sessionId) + '&id=' + encodeURIComponent(diagramId) + '&format=svg'
+              const response = await fetch(url, { credentials: 'same-origin' })
+              if (!response.ok) throw new Error('The compiled figure is not available yet.')
+              data = await svgToPng(await response.text(), 3)
+            }
             const answer = await apiFetch(EXPORT_ROUTE, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
@@ -1866,6 +1876,17 @@ function tabInfoNow(props) {
               blob = new Blob(['# ' + (entry.title || entry.id) + '\n\n```' + (entry.kind === 'mermaid' ? 'mermaid' : 'latex') + '\n' + entry.source + '\n```\n'], {
                 type: 'text/markdown',
               })
+            } else if (entry.kind === 'figure' && (format === 'svg' || format === 'png')) {
+              const url = ARTIFACT_ROUTE + '?session=' + encodeURIComponent(sessionId) + '&id=' + encodeURIComponent(diagramId) + '&format=svg'
+              const response = await fetch(url, { credentials: 'same-origin' })
+              if (!response.ok) throw new Error('The compiled figure is not available yet.')
+              if (format === 'svg') {
+                blob = new Blob([await response.text()], { type: 'image/svg+xml' })
+              } else {
+                const base64 = await svgToPng(await response.text(), 3)
+                const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))
+                blob = new Blob([bytes], { type: 'image/png' })
+              }
             } else if (entry.kind === 'mermaid') {
               const svg = await mermaidSvgNow(entry.source, dark)
               if (format === 'svg') blob = new Blob([svg], { type: 'image/svg+xml' })
@@ -2010,7 +2031,7 @@ function tabInfoNow(props) {
         )
       }
 
-      const formats = kind === 'tikz' ? ['tex', 'pdf', 'svg', 'png'] : kind === 'html' ? ['html', 'svg'] : ['mmd', 'md', 'svg', 'png']
+      const formats = kind === 'tikz' ? ['tex', 'pdf', 'svg', 'png'] : kind === 'html' ? ['html', 'svg'] : kind === 'figure' ? ['json', 'svg', 'png'] : ['mmd', 'md', 'svg', 'png']
       return h(
         'div',
         { className: 'dsd-root' },
@@ -2036,7 +2057,7 @@ function tabInfoNow(props) {
                 frameMode === 'wide' ? 'Fit' : 'Actual',
               )
             : null,
-          entry.kind === 'tikz'
+          entry.kind === 'tikz' || entry.kind === 'figure'
             ? h(
                 Button,
                 {
@@ -2610,7 +2631,7 @@ function tabInfoNow(props) {
         h(
           'div',
           { className: 'dsd-cardTop' },
-          h('span', { className: 'dsd-badge' }, kind === 'tikz' ? 'TikZ' : 'Mermaid'),
+          h('span', { className: 'dsd-badge' }, kindLabel(kind)),
           h('span', { className: 'dsd-cardTitle' }, title || id),
           h('span', { className: 'dsd-cardId' }, id),
           known ? h(StatusPill, { status: known.status }) : running ? h('span', { className: 'dsd-status' }, 'writing...') : null,
@@ -2753,3 +2774,6 @@ function tabInfoNow(props) {
     return module.exports
   },
 })
+
+
+

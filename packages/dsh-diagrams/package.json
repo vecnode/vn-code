@@ -1,7 +1,7 @@
 {
   "name": "dsh-diagrams",
   "version": "0.1.0-alpha.9",
-  "description": "Diagrams: Mermaid, TikZ and the Diagram Design kit in one bundle - seven `diagram_*` tools whose writes are validated on the host before they are stored, a conversation store plus a shared library, a tab per diagram with an export menu, an index page that also browses the kit's 71 example keys, and browser render reports.",
+  "description": "Diagrams: Mermaid, TikZ, the Diagram Design kit and a FIGURE COMPILER in one bundle - seven diagram_* tools whose writes are validated on the host before they are stored, a conversation store plus a shared library, a tab per diagram with an export menu, an index page that also browses the kit, browser render reports, and a reference corpus of two published paper figures rebuilt in the figure grammar.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -13,10 +13,11 @@
     "lib",
     "skills",
     "checks",
+    "reference",
     "cordis.patch.yml"
   ],
   "scripts": {
-    "check": "node checks/check-diagrams-kit.mjs",
+    "check": "node checks/check-diagrams-kit.mjs && node checks/check-figure-corpus.mjs",
     "vendor:check": "node vendor/design/build.mjs --check"
   },
   "dsh": {

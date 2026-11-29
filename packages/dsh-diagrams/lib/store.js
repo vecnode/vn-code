@@ -80,7 +80,7 @@ export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/
  * Design kit's 204 examples are written in - validated against the safety and
  * accessibility contract in `./html-check.js` and drawn in a sandboxed frame.
  */
-export const KINDS = ['mermaid', 'tikz', 'html']
+export const KINDS = ['mermaid', 'tikz', 'html', 'figure']
 
 /**
  * What the BROWSER reported about THIS revision, in one objective word.
@@ -514,7 +514,7 @@ export class DiagramStore {
     if (!entry) return undefined
     entry.render = {
       revision: Number.isFinite(report.revision) ? report.revision : entry.revision,
-      kind: report.kind === 'tikz' ? 'tikz' : 'mermaid',
+      kind: report.kind === 'tikz' ? 'tikz' : report.kind === 'figure' ? 'figure' : 'mermaid',
       ok: report.ok === true,
       phase: typeof report.phase === 'string' ? report.phase.slice(0, 24) : null,
       error: typeof report.error === 'string' && report.error.length > 0 ? report.error.slice(0, 2000) : null,
@@ -551,7 +551,7 @@ export class DiagramStore {
 
 /** A readable default title when the model gave none. */
 function defaultTitle(kind, id) {
-  const label = kind === 'tikz' ? 'TikZ diagram' : kind === 'html' ? 'Diagram Design' : 'Mermaid diagram'
+  const label = kind === 'tikz' ? 'TikZ diagram' : kind === 'html' ? 'Diagram Design' : kind === 'figure' ? 'Figure' : 'Mermaid diagram'
   return label + ' ' + id
 }
 
@@ -614,3 +614,4 @@ export function listSessionFiles(root) {
     .filter((name) => name.endsWith('.json'))
     .map((name) => path.join(dir, name))
 }
+
