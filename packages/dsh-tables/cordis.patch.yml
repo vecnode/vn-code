@@ -1,0 +1,13 @@
+# dsh-tables bundle layer (alpha).
+#
+# One extra row ('tables') owns the whole plugin: its Node half registers the two
+# table tools (table_write / table_read), the bundled `paper-tables` skill, and
+# nothing else. There is no route and no browser half on purpose - a table is a
+# file that goes into a document, and the document is where a person looks at it:
+# the artifacts land in the conversation's workspace and the PNG preview is read
+# back like any other picture.
+#
+# Nothing shipped is patched and no core row is disabled.
+- insert:
+    - id: tables
+      name: 'dsh-tables'

@@ -1,0 +1,246 @@
+{
+  "table": {
+    "id": "dataset-summary",
+    "caption": "Dataset summary in the supervised fine-tuning stage.",
+    "label": "tab:datasets",
+    "style": "booktabs",
+    "size": 7,
+    "notes": [
+      "Every dataset is listed with the language(s) it covers and its source."
+    ]
+  },
+  "columns": [
+    {
+      "key": "task",
+      "title": "Task",
+      "align": "left",
+      "width": 1
+    },
+    {
+      "key": "dataset",
+      "title": "Dataset",
+      "align": "left",
+      "width": 3.2
+    }
+  ],
+  "groups": [
+    {
+      "title": "",
+      "tone": "soft",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "none",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "soft",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "none",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "soft",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "none",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "soft",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "none",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "soft",
+      "band": true
+    },
+    {
+      "title": "",
+      "tone": "none",
+      "band": true
+    }
+  ],
+  "rows": [
+    {
+      "group": 0,
+      "cells": {
+        "dataset": "TextCaps (en) (Sidorov et al., 2020), ShareGPT4V (en&zh) (Chen et al., 2024b)",
+        "task": "Captioning"
+      },
+      "rowSpan": {
+        "task": 1
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "dataset": "VQAv2 (en) (Goyal et al., 2017), GQA (en) (Hudson & Manning, 2019), OKVQA (en) (Marino et al., 2019),",
+        "task": "General QA"
+      },
+      "rowSpan": {
+        "task": 2
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "dataset": "VSR (en) (Liu et al., 2023a), VisualDialog (en) (Das et al., 2017)"
+      }
+    },
+    {
+      "group": 2,
+      "cells": {
+        "dataset": "AI2D (en) (Kembhavi et al., 2016), ScienceQA (en) (Lu et al., 2022a), TQA (en) (Kembhavi et al., 2017)",
+        "task": "Science"
+      },
+      "rowSpan": {
+        "task": 1
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "dataset": "ChartQA (en) (Masry et al., 2022), MMC-Inst (Liu et al., 2023c), DVQA (en) (Kafle et al., 2018),",
+        "task": "Chart"
+      },
+      "rowSpan": {
+        "task": 2
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "dataset": "PlotQA (en) (Methani et al., 2020), LRV-Instruction (en) (Liu et al., 2023b)"
+      }
+    },
+    {
+      "group": 4,
+      "cells": {
+        "dataset": "GeoQA+ (en) (Cao & Xiao, 2022), TabMWP (en) (Lu et al., 2022b), MathQA (en) (Yu et al., 2023),",
+        "task": "Mathematics"
+      },
+      "rowSpan": {
+        "task": 2
+      }
+    },
+    {
+      "group": 4,
+      "cells": {
+        "dataset": "CLEVR-Math/Super (en) (Lindström & Abraham, 2022; Li et al., 2023c), Geometry3K (en) (Lu et al., 2021)"
+      }
+    },
+    {
+      "group": 5,
+      "cells": {
+        "dataset": "KVQA (en) (Shah et al., 2019), A-OKVQA (en) (Schwenk et al., 2022), ViQuAE (en) (Lerner et al., 2022),",
+        "task": "Knowledge"
+      },
+      "rowSpan": {
+        "task": 2
+      }
+    },
+    {
+      "group": 5,
+      "cells": {
+        "dataset": "Wikipedia (en&zh) (He et al., 2023)"
+      }
+    },
+    {
+      "group": 6,
+      "cells": {
+        "dataset": "OCR-VQA (en) (Mishra et al., 2019), InfoVQA (en) (Mathew et al., 2022), TextVQA (en) (Singh et al., 2019),",
+        "task": "OCR"
+      },
+      "rowSpan": {
+        "task": 4
+      }
+    },
+    {
+      "group": 6,
+      "cells": {
+        "dataset": "ArT (en&zh) (Chng et al., 2019), COCO-Text (en) (Veit et al., 2016), CTW (zh) (Yuan et al., 2019),"
+      }
+    },
+    {
+      "group": 6,
+      "cells": {
+        "dataset": "LSVT (zh) (Sun et al., 2019), RCTW-17 (zh) (Shi et al., 2017), ReCTs (zh) (Liu et al., 2019),"
+      }
+    },
+    {
+      "group": 6,
+      "cells": {
+        "dataset": "SynthDoG (en&zh) (Kim et al., 2022), ST-VQA (en) (Biten et al., 2019)"
+      }
+    },
+    {
+      "group": 7,
+      "cells": {
+        "dataset": "DocVQA (en) (Clark & Gardner, 2018), InfographicsVQA (en) (Mathew et al., 2022),",
+        "task": "Document Grounding"
+      },
+      "rowSpan": {
+        "task": 2
+      }
+    },
+    {
+      "group": 7,
+      "cells": {
+        "dataset": "RefCOCO/+/g (en) (Yu et al., 2016; Mao et al., 2016), Visual Genome (en) (Krishna et al., 2017)"
+      }
+    },
+    {
+      "group": 8,
+      "cells": {
+        "dataset": "LLaVA-150K (en&zh) (Liu et al., 2023d), LVIS-Instruct4V (en) (Wang et al., 2023),",
+        "task": "Conversation"
+      },
+      "rowSpan": {
+        "task": 3
+      }
+    },
+    {
+      "group": 8,
+      "cells": {
+        "dataset": "ALLaVA (en&zh) (Chen et al., 2024a), LLaVA-GPT4V (en) (LAION, 2023),"
+      }
+    },
+    {
+      "group": 8,
+      "cells": {
+        "dataset": "TextOCR-GPT4V (en) (Jimmmycarter, 2023), SVIT (en&zh) (Zhao et al., 2023)"
+      }
+    },
+    {
+      "group": 9,
+      "cells": {
+        "dataset": "OpenHermes2.5 (en) (Teknium, 2023), Alpaca-GPT4 (en) (Taori et al., 2023), COIG-CQIA (zh) (Bai et al., 2024),",
+        "task": "Text-only"
+      },
+      "rowSpan": {
+        "task": 2
+      }
+    },
+    {
+      "group": 9,
+      "cells": {
+        "dataset": "ShareGPT (en&zh) (Zheng et al., 2023)"
+      }
+    }
+  ]
+}

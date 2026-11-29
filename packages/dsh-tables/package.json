@@ -1,0 +1,27 @@
+{
+  "name": "dsh-tables",
+  "version": "0.1.0-alpha.1",
+  "description": "Tables a paper can print: a JSON spec (grouped headers, row spans, column spans, bands, best-value emphasis) compiled to LaTeX (booktabs), Markdown, DOCX and CSV, plus a PNG of the LaTeX actually setting. Two tools, host-only, zero dependencies, no TeX package installed on demand.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "checks",
+    "reference",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "check": "node checks/check-tables-node.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

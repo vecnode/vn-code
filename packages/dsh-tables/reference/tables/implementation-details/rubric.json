@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "table": "implementation-details",
+  "claim": "The optimizer and the numerical precision are not per-stage decisions; the merged rows say so.",
+  "target": "targets/implementation-details.png",
+  "targetSha256": "fdecf14e498d6ca0d3b80aa954012a7c380d904ac812719cff6825bc16377820",
+  "checks": [
+    {
+      "id": "grid",
+      "kind": "structure",
+      "text": "Four columns, thirteen rows.",
+      "expect": { "columns": 4, "rows": 13 }
+    },
+    {
+      "id": "spans",
+      "kind": "structure",
+      "text": "Three rows merge across the three stage columns.",
+      "expect": {
+        "texIncludes": ["\\multicolumn{3}{c}{AdamW}", "\\multicolumn{3}{c}{bfloat16}", "\\multicolumn{3}{c}{$\\beta_{1}"],
+        "docxIncludes": ["w:gridSpan"]
+      }
+    },
+    {
+      "id": "maths",
+      "kind": "content",
+      "text": "The maths survives into the LaTeX.",
+      "expect": { "texIncludes": ["$256^{2} - 1{,}024^{2}$", "$\\beta_{1} = 0.9", "$8e^{-4}$"] }
+    },
+    {
+      "id": "stages",
+      "kind": "content",
+      "text": "The three stages are named.",
+      "expect": { "mdIncludes": ["Pre-Training", "Mid-Training", "Supervised Fine-Tuning"] }
+    },
+    {
+      "id": "caption",
+      "kind": "print",
+      "text": "The caption states what the table is.",
+      "expect": { "mdIncludes": ["Implementation details in the pre-training"] }
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "table": {
+    "id": "implementation-details",
+    "caption": "Implementation details in the pre-training, mid-training and supervised fine-tuning stages.",
+    "label": "tab:implementation",
+    "style": "booktabs",
+    "size": 7,
+    "notes": [
+      "A merged row applies to all three stages."
+    ]
+  },
+  "columns": [
+    {
+      "key": "config",
+      "title": "Configuration",
+      "align": "left",
+      "width": 1.5
+    },
+    {
+      "key": "pretrain",
+      "title": "Pre-Training",
+      "align": "right"
+    },
+    {
+      "key": "midtrain",
+      "title": "Mid-Training",
+      "align": "right"
+    },
+    {
+      "key": "sft",
+      "title": "Supervised Fine-Tuning",
+      "align": "right"
+    }
+  ],
+  "groups": [],
+  "rows": [
+    {
+      "cells": {
+        "config": "Resolution",
+        "pretrain": "$256^{2} - 1{,}024^{2}$",
+        "midtrain": "$256^{2} - 2{,}048^{2}$",
+        "sft": "$256^{2} - 2{,}048^{2}$"
+      }
+    },
+    {
+      "cells": {
+        "config": "Optimizer",
+        "pretrain": "AdamW"
+      },
+      "span": {
+        "pretrain": 3
+      }
+    },
+    {
+      "cells": {
+        "config": "Optimizer hyperparameters",
+        "pretrain": "$\\beta_{1} = 0.9,\\ \\beta_{2} = 0.999,\\ eps = 1e^{-8}$"
+      },
+      "span": {
+        "pretrain": 3
+      }
+    },
+    {
+      "cells": {
+        "config": "Learning rate schedule",
+        "pretrain": "cosine with min lr",
+        "midtrain": "cosine with min lr",
+        "sft": "cosine decay"
+      }
+    },
+    {
+      "cells": {
+        "config": "Peak learning rate",
+        "pretrain": "$8e^{-4}$",
+        "midtrain": "$4e^{-5}$",
+        "sft": "$5e^{-5}$"
+      }
+    },
+    {
+      "cells": {
+        "config": "Min learning rate ratio",
+        "pretrain": "0.05",
+        "midtrain": "0.1",
+        "sft": null
+      }
+    },
+    {
+      "cells": {
+        "config": "Weight decay",
+        "pretrain": null,
+        "midtrain": "0.01",
+        "sft": null
+      }
+    },
+    {
+      "cells": {
+        "config": "Training steps",
+        "pretrain": "190k",
+        "midtrain": "50k",
+        "sft": "6k"
+      }
+    },
+    {
+      "cells": {
+        "config": "Warm-up steps",
+        "pretrain": "2k",
+        "midtrain": "200",
+        "sft": "200"
+      }
+    },
+    {
+      "cells": {
+        "config": "Max sample length",
+        "pretrain": "8,192",
+        "midtrain": "8,192",
+        "sft": "8,192"
+      }
+    },
+    {
+      "cells": {
+        "config": "Global batch size",
+        "pretrain": "2,560",
+        "midtrain": "1,200",
+        "sft": "650"
+      }
+    },
+    {
+      "cells": {
+        "config": "Text-only ratio",
+        "pretrain": "0.3",
+        "midtrain": "0.3",
+        "sft": null
+      }
+    },
+    {
+      "cells": {
+        "config": "Numerical precision",
+        "pretrain": "bfloat16"
+      },
+      "span": {
+        "pretrain": 3
+      }
+    }
+  ]
+}
