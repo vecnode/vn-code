@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "table": "dataset-summary",
+  "claim": "Supervised fine-tuning spans ten task families, and the block structure is what makes the breadth readable.",
+  "target": "targets/dataset-summary.png",
+  "targetSha256": "3aca42df0c0623dcbc3fd95150aa8061a0a6bc5bc148e771bc2207898d758897",
+  "checks": [
+    {
+      "id": "grid",
+      "kind": "structure",
+      "text": "Two columns, twenty-one rows.",
+      "expect": { "columns": 2, "rows": 21 }
+    },
+    {
+      "id": "merges",
+      "kind": "structure",
+      "text": "The task cells merge down over their blocks, in the LaTeX and in the DOCX.",
+      "expect": {
+        "texIncludes": ["\\multirow[t]{4}{*}{\\cellcolor[HTML]{F1F3F6}OCR}", "\\multirow[t]{3}{*}{\\cellcolor[HTML]{F1F3F6}Conversation}"],
+        "docxIncludes": ["w:vMerge"]
+      }
+    },
+    {
+      "id": "bands",
+      "kind": "colour",
+      "text": "Blocks alternate a tinted band with no band.",
+      "expect": { "texIncludes": ["\\cellcolor[HTML]{F1F3F6}Captioning"] }
+    },
+    {
+      "id": "families",
+      "kind": "content",
+      "text": "All ten task families are present.",
+      "expect": { "mdIncludes": ["Captioning", "Document Grounding", "Text-only"] }
+    },
+    {
+      "id": "caption",
+      "kind": "print",
+      "text": "The caption states what the table is.",
+      "expect": { "mdIncludes": ["Dataset summary in the supervised fine-tuning stage"] }
+    }
+  ]
+}

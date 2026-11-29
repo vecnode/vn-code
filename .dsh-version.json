@@ -9,6 +9,13 @@
   ],
   "comment_platforms": "The plugins are plain JavaScript and platform-neutral; the only OS-specific code is a launcher choosing the right command for the host: dsh-open-in-app's file-browser launcher (explorer.exe / open / xdg-open, WSL-aware), the run launcher's browser hand-off (Chrome on PATH / the standard install folders / the App Paths registry entry, 'open -a Google Chrome', google-chrome or chromium, else the platform default). The launchers run on Windows (install.bat / uninstall.bat, PowerShell 5.1 or 7, and the run launcher: the double-clickable batch run-web.bat at the root plus its worker scripts/run-web.ps1, because cmd's for /f reads a child's output only up to EOF and cannot watch a running harness) and on macOS/Linux (install.sh / uninstall.sh / run-web.sh, POSIX sh - never PowerShell). The run launcher is run-web.bat + run-web.sh at the repo root, and run-web.sh does the whole job itself. The ready URL reaches the browser as ONE ARGV ELEMENT - Start-Process -ArgumentList on Windows, an argument of open/xdg-open on macOS/Linux - never through a command string.",
   "packages": {
+    "dsh-tables": {
+      "version": "0.1.0-alpha.1",
+      "rows": [
+        "tables"
+      ],
+      "role": "Tables a paper can print: one JSON spec (grouped headers, row spans, column spans, tinted bands, best-value emphasis, maths) compiled to LaTeX booktabs, Markdown, DOCX and CSV, plus a PNG of the LaTeX actually setting. Two tools (table_write / table_read), one skill, a three-table reference corpus. Host-only, zero dependencies, no TeX package installed on demand. See packages/dsh-tables/README.md."
+    },
     "dsh-vn-master": {
       "version": "0.1.0-alpha.3",
       "rows": [

@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "table": "vqa-results",
+  "claim": "NEO-ov is competitive with the modular family at the same parameter scale, on both general VQA and OCR benchmarks.",
+  "target": "targets/vqa-results.png",
+  "targetSha256": "2d84562f1fb2a4063ccbe024a415468fb1a3ee1bc6b8895e0a173b8865aa150c",
+  "checks": [
+    {
+      "id": "grid",
+      "kind": "structure",
+      "text": "Twelve columns, twenty-three rows.",
+      "expect": { "columns": 12, "rows": 23 }
+    },
+    {
+      "id": "families",
+      "kind": "structure",
+      "text": "Four family bands, each opened by its own heading row.",
+      "expect": {
+        "groups": 4,
+        "texIncludes": ["Modular Vision-Language Models (Instruct-2B)", "Native Vision-Language Models (Instruct-8B)"]
+      }
+    },
+    {
+      "id": "header-groups",
+      "kind": "structure",
+      "text": "The eleven benchmarks sit under the two capabilities, and the header rule spans each group.",
+      "expect": {
+        "texIncludes": ["General VQA Understanding", "OCR Recognition", "\\cmidrule"]
+      }
+    },
+    {
+      "id": "winners",
+      "kind": "data",
+      "text": "The best value of each column is marked inside each family.",
+      "expect": { "marks": 43 }
+    },
+    {
+      "id": "missing",
+      "kind": "data",
+      "text": "A benchmark a model does not report is a dash, not a zero.",
+      "expect": { "mdIncludes": ["| -- |"] }
+    },
+    {
+      "id": "caption",
+      "kind": "print",
+      "text": "The caption states the claim and the notes say what the bold means.",
+      "expect": { "mdIncludes": ["Single-image performance", "Bold marks the best value"] }
+    }
+  ]
+}

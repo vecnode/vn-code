@@ -1,0 +1,522 @@
+{
+  "table": {
+    "id": "vqa-results",
+    "caption": "Single-image performance on general VQA understanding and OCR recognition benchmarks. Bold marks the best value of each column within a family.",
+    "label": "tab:single-image",
+    "style": "booktabs",
+    "size": 7,
+    "notes": [
+      "Bold marks the best value of each column within each model family.",
+      "A dash is a benchmark the model does not report."
+    ]
+  },
+  "columns": [
+    {
+      "key": "model",
+      "title": "Model",
+      "align": "left",
+      "width": 1.7
+    },
+    {
+      "key": "mmmu",
+      "title": "MMMU",
+      "group": "General VQA Understanding",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "mmb",
+      "title": "MMB",
+      "group": "General VQA Understanding",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "rwqa",
+      "title": "RWQA",
+      "group": "General VQA Understanding",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "mmstar",
+      "title": "MMStar",
+      "group": "General VQA Understanding",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "seedi",
+      "title": "SEED-I",
+      "group": "General VQA Understanding",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "hallb",
+      "title": "HallB",
+      "group": "General VQA Understanding",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "ai2d",
+      "title": "AI2D",
+      "group": "OCR Recognition",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "docvqa",
+      "title": "DocVQA",
+      "group": "OCR Recognition",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "chartqa",
+      "title": "ChartQA",
+      "group": "OCR Recognition",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "textvqa",
+      "title": "TextVQA",
+      "group": "OCR Recognition",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    },
+    {
+      "key": "ocrbench",
+      "title": "OCRBench",
+      "group": "OCR Recognition",
+      "align": "right",
+      "best": "max",
+      "digits": 1
+    }
+  ],
+  "groups": [
+    {
+      "title": "Modular Vision-Language Models (Instruct-2B)",
+      "tone": "meta"
+    },
+    {
+      "title": "Native Vision-Language Models (Instruct-2B)",
+      "tone": "link"
+    },
+    {
+      "title": "Modular Vision-Language Models (Instruct-8B)",
+      "tone": "meta"
+    },
+    {
+      "title": "Native Vision-Language Models (Instruct-8B)",
+      "tone": "link"
+    }
+  ],
+  "rows": [
+    {
+      "group": 0,
+      "cells": {
+        "model": "Qwen2-VL",
+        "mmmu": 41.1,
+        "mmb": 74.9,
+        "rwqa": 62.6,
+        "mmstar": 48,
+        "seedi": null,
+        "hallb": 41.7,
+        "ai2d": 74.7,
+        "docvqa": 90.1,
+        "chartqa": 73.5,
+        "textvqa": 79.7,
+        "ocrbench": 80.9
+      }
+    },
+    {
+      "group": 0,
+      "cells": {
+        "model": "InternVL3",
+        "mmmu": 48.6,
+        "mmb": 81.1,
+        "rwqa": 64.3,
+        "mmstar": 60.7,
+        "seedi": null,
+        "hallb": 42.5,
+        "ai2d": 78.7,
+        "docvqa": 88.3,
+        "chartqa": 80.2,
+        "textvqa": 77,
+        "ocrbench": 83.5
+      }
+    },
+    {
+      "group": 0,
+      "cells": {
+        "model": "InternVL3.5",
+        "mmmu": 53,
+        "mmb": 78.2,
+        "rwqa": 62,
+        "mmstar": 62.7,
+        "seedi": 75.3,
+        "hallb": 48.6,
+        "ai2d": 78.8,
+        "docvqa": 89.4,
+        "chartqa": 80.7,
+        "textvqa": 76.5,
+        "ocrbench": 83.6
+      }
+    },
+    {
+      "group": 0,
+      "cells": {
+        "model": "Qwen3-VL",
+        "mmmu": 53.4,
+        "mmb": 78.4,
+        "rwqa": 63.9,
+        "mmstar": 58.3,
+        "seedi": null,
+        "hallb": 51.4,
+        "ai2d": 76.9,
+        "docvqa": 93.3,
+        "chartqa": 79.1,
+        "textvqa": null,
+        "ocrbench": 85.8
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "model": "Mono-VL",
+        "mmmu": 33.7,
+        "mmb": 65.5,
+        "rwqa": null,
+        "mmstar": null,
+        "seedi": 67.4,
+        "hallb": 34.8,
+        "ai2d": 68.6,
+        "docvqa": 80,
+        "chartqa": 73.7,
+        "textvqa": 72.6,
+        "ocrbench": 76.7
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "model": "Mono-VL1.5",
+        "mmmu": 39.1,
+        "mmb": 64,
+        "rwqa": null,
+        "mmstar": null,
+        "seedi": 66.9,
+        "hallb": 32.5,
+        "ai2d": 67.4,
+        "docvqa": 81.7,
+        "chartqa": 72.2,
+        "textvqa": 73.7,
+        "ocrbench": 80.1
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "model": "HoVLE",
+        "mmmu": 32.2,
+        "mmb": 73.3,
+        "rwqa": null,
+        "mmstar": null,
+        "seedi": 70.9,
+        "hallb": 38.4,
+        "ai2d": 73,
+        "docvqa": 86.1,
+        "chartqa": 78.6,
+        "textvqa": 70.9,
+        "ocrbench": 74
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "model": "OneCAT",
+        "mmmu": 39,
+        "mmb": 72.4,
+        "rwqa": null,
+        "mmstar": null,
+        "seedi": 70.9,
+        "hallb": null,
+        "ai2d": 72.4,
+        "docvqa": 87.1,
+        "chartqa": 76.2,
+        "textvqa": 67,
+        "ocrbench": null
+      }
+    },
+    {
+      "group": 1,
+      "cells": {
+        "model": "NEO",
+        "mmmu": 48.6,
+        "mmb": 76,
+        "rwqa": 63.1,
+        "mmstar": 54.2,
+        "seedi": 74.2,
+        "hallb": 43.1,
+        "ai2d": 80.1,
+        "docvqa": 89.9,
+        "chartqa": 81.2,
+        "textvqa": 74,
+        "ocrbench": 77.1
+      }
+    },
+    {
+      "group": 1,
+      "emphasis": "total",
+      "cells": {
+        "model": "NEO-ov",
+        "mmmu": 54.7,
+        "mmb": 80,
+        "rwqa": 64.4,
+        "mmstar": 58.6,
+        "seedi": 76.2,
+        "hallb": 54.5,
+        "ai2d": 81.4,
+        "docvqa": 91.2,
+        "chartqa": 83.1,
+        "textvqa": 77.3,
+        "ocrbench": 81.2
+      }
+    },
+    {
+      "group": 2,
+      "cells": {
+        "model": "Qwen2.5-VL",
+        "mmmu": 55,
+        "mmb": 83.5,
+        "rwqa": 68.5,
+        "mmstar": 63.9,
+        "seedi": null,
+        "hallb": 52.9,
+        "ai2d": 83.9,
+        "docvqa": 95.7,
+        "chartqa": 87.3,
+        "textvqa": 84.9,
+        "ocrbench": 86.4
+      }
+    },
+    {
+      "group": 2,
+      "cells": {
+        "model": "InternVL3",
+        "mmmu": 62.7,
+        "mmb": 83.4,
+        "rwqa": 70.8,
+        "mmstar": 68.2,
+        "seedi": null,
+        "hallb": 49.9,
+        "ai2d": 85.2,
+        "docvqa": 92.7,
+        "chartqa": 86.6,
+        "textvqa": 80.2,
+        "ocrbench": 88
+      }
+    },
+    {
+      "group": 2,
+      "cells": {
+        "model": "InternVL3.5",
+        "mmmu": 68.1,
+        "mmb": 82.7,
+        "rwqa": 67.5,
+        "mmstar": 69.3,
+        "seedi": null,
+        "hallb": 77.1,
+        "ai2d": 54.5,
+        "docvqa": 84,
+        "chartqa": 92.3,
+        "textvqa": 86.7,
+        "ocrbench": 78.2
+      }
+    },
+    {
+      "group": 2,
+      "cells": {
+        "model": "Qwen3-VL",
+        "mmmu": 69.6,
+        "mmb": 84.5,
+        "rwqa": 71.5,
+        "mmstar": 70.9,
+        "seedi": null,
+        "hallb": 61.1,
+        "ai2d": 85.7,
+        "docvqa": 96.1,
+        "chartqa": 89.6,
+        "textvqa": null,
+        "ocrbench": 89.6
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "Fuyu",
+        "mmmu": 27.9,
+        "mmb": 10.7,
+        "rwqa": 43.7,
+        "mmstar": null,
+        "seedi": 59.3,
+        "hallb": null,
+        "ai2d": 64.5,
+        "docvqa": null,
+        "chartqa": null,
+        "textvqa": null,
+        "ocrbench": 36.6
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "EVE",
+        "mmmu": 32.6,
+        "mmb": 52.3,
+        "rwqa": null,
+        "mmstar": null,
+        "seedi": 64.6,
+        "hallb": 26.4,
+        "ai2d": 61,
+        "docvqa": 53,
+        "chartqa": 59.1,
+        "textvqa": 56.8,
+        "ocrbench": 39.8
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "SOLO",
+        "mmmu": null,
+        "mmb": 67.7,
+        "rwqa": 44.7,
+        "mmstar": null,
+        "seedi": 64.4,
+        "hallb": null,
+        "ai2d": 61.4,
+        "docvqa": null,
+        "chartqa": null,
+        "textvqa": null,
+        "ocrbench": 12.6
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "EVEv2",
+        "mmmu": 39.3,
+        "mmb": 66.3,
+        "rwqa": 62.4,
+        "mmstar": null,
+        "seedi": 71.4,
+        "hallb": null,
+        "ai2d": 74.8,
+        "docvqa": null,
+        "chartqa": 73.9,
+        "textvqa": 71.1,
+        "ocrbench": 70.2
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "BREEN",
+        "mmmu": 42.7,
+        "mmb": 71.4,
+        "rwqa": null,
+        "mmstar": 51.2,
+        "seedi": null,
+        "hallb": 37,
+        "ai2d": 76.4,
+        "docvqa": null,
+        "chartqa": null,
+        "textvqa": 65.7,
+        "ocrbench": null
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "VoRA",
+        "mmmu": 32,
+        "mmb": 61.3,
+        "rwqa": 60.1,
+        "mmstar": null,
+        "seedi": 68.9,
+        "hallb": null,
+        "ai2d": 61.1,
+        "docvqa": null,
+        "chartqa": null,
+        "textvqa": 58.7,
+        "ocrbench": null
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "SAIL",
+        "mmmu": null,
+        "mmb": 70.1,
+        "rwqa": 63.9,
+        "mmstar": 53.1,
+        "seedi": 72.9,
+        "hallb": 54.2,
+        "ai2d": 76.7,
+        "docvqa": null,
+        "chartqa": null,
+        "textvqa": 77.1,
+        "ocrbench": 78.3
+      }
+    },
+    {
+      "group": 3,
+      "cells": {
+        "model": "NEO",
+        "mmmu": 54.6,
+        "mmb": 82.1,
+        "rwqa": 67.3,
+        "mmstar": 62.4,
+        "seedi": 76.3,
+        "hallb": 46.4,
+        "ai2d": 83.1,
+        "docvqa": 88.6,
+        "chartqa": 82.1,
+        "textvqa": 75,
+        "ocrbench": 77.7
+      }
+    },
+    {
+      "group": 3,
+      "emphasis": "total",
+      "cells": {
+        "model": "NEO-ov",
+        "mmmu": 68.1,
+        "mmb": 85.1,
+        "rwqa": 67.8,
+        "mmstar": 67.3,
+        "seedi": 76.6,
+        "hallb": 59.8,
+        "ai2d": 85.4,
+        "docvqa": 91.9,
+        "chartqa": 86.2,
+        "textvqa": 78.5,
+        "ocrbench": 81.6
+      }
+    }
+  ]
+}
