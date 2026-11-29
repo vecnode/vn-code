@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "figure": "gguf-file-layout",
+  "claim": "A GGUF file is a 24-byte header, then the metadata key-value pairs, the tensor descriptors and the tensor data; a descriptor's offset points into the tensor data.",
+  "target": "targets/gguf-file-layout.jpg",
+  "checks": [
+    {
+      "id": "field-order",
+      "kind": "structure",
+      "text": "The bar carries the four header fields in file order, then the metadata section, then the tensor descriptors, then the tensor data.",
+      "blocks": [
+        "strip"
+      ]
+    },
+    {
+      "id": "field-sizes",
+      "kind": "structure",
+      "text": "Each header field states its width in bytes: 4, 4, 8, 8.",
+      "blocks": [
+        "strip"
+      ],
+      "labels": [
+        "4 bytes",
+        "8 bytes"
+      ]
+    },
+    {
+      "id": "field-names",
+      "kind": "structure",
+      "text": "Four cards name the four fields, in the same order the bar draws them.",
+      "blocks": [
+        "card-magic",
+        "card-version",
+        "card-tensor-count",
+        "card-kv-count"
+      ]
+    },
+    {
+      "id": "sections-tinted",
+      "kind": "colour",
+      "text": "The metadata and tensor sections carry a colour role, and the pane that shows their records carries the same one.",
+      "blocks": [
+        "pane-metadata",
+        "pane-tensors"
+      ]
+    },
+    {
+      "id": "pointer-tail",
+      "kind": "structure",
+      "text": "The last bytes of the file are drawn as a boxed bit string, and the offset callout points at that box.",
+      "blocks": [
+        "strip",
+        "offset"
+      ]
+    },
+    {
+      "id": "records",
+      "kind": "content",
+      "text": "The two panes show the fields a reader will meet in code: name, n_dimensions, dimensions, type, offset; and a typed metadata entry.",
+      "labels": [
+        "n_dimensions",
+        "dimensions",
+        "offset",
+        "general.architecture"
+      ],
+      "blocks": [
+        "pane-tensors",
+        "pane-metadata"
+      ]
+    },
+    {
+      "id": "legend",
+      "kind": "colour",
+      "text": "Every colour role the bar uses is named in a legend, so the figure still reads in black and white.",
+      "labels": [
+        "metadata section",
+        "tensor descriptors",
+        "tensor data"
+      ]
+    },
+    {
+      "id": "caption",
+      "kind": "print",
+      "text": "The spec carries a caption that states the claim, and the description names the figure for a reader who cannot see it."
+    },
+    {
+      "id": "type-floor",
+      "kind": "print",
+      "text": "No type is below 5.5 pt at the printed width."
+    }
+  ],
+  "targetSha256": "31d4b9632f665e23a2d6e4be4556aab3fe1be3b54c420553e08a6e53ebdae9b9"
+}

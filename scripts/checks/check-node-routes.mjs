@@ -896,6 +896,29 @@ try {
   check('diagrams: a TikZ document with no picture is refused', blankTikz.view.status, 'error')
   check('diagrams: the empty TikZ is explained', /no picture in this source/i.test(blankTikz.diagnostics[0].text), true)
 
+  // --- a figure is COMPILED on the host: the spec is measured, placed, routed
+  // and emitted to one SVG, and the artifact the tab draws is that document.
+  const figureSpec = JSON.stringify({
+    figure: { preset: 'ieee-single', theme: 'paper', caption: 'A two-field bar with a leader, long enough to be a real caption.' },
+    blocks: [
+      { type: 'text', text: 'Hello **figure**' },
+      { type: 'strip', id: 'bar', segments: [{ id: 'a', weight: 1, label: '4 bytes' }, { id: 'b', weight: 2, label: 'rest' }] }
+    ],
+    links: [{ kind: 'leader', from: 'bar.a.top', to: 'bar.b.top', dash: true }]
+  })
+  const figure = await tool('diagram_write').execute({ kind: 'figure', id: 'compiled-figure', title: 'Compiled figure', source: figureSpec }, exec)
+  check('diagrams: a figure compiles to f2-paper', figure.view.status, 'ok')
+  check('diagrams: the figure names its kind', figure.view.kind, 'figure')
+  check('diagrams: the result states the geometry contract', /f2-paper/.test(figure.text), true)
+  const badFigure = await tool('diagram_write').execute({ kind: 'figure', id: 'broken-figure', title: 'Broken', source: '{"blocks":[{"type":"nope"}]}' }, exec)
+  check('diagrams: an unknown figure primitive is refused', badFigure.view.status, 'error')
+  check('diagrams: the refusal names a primitive', /not a primitive/.test(badFigure.diagnostics[0].text), true)
+  const figureState = await (await getJson('/api/dsh-diagrams/state', 'session=session-diagrams')).json()
+  const storedFigure = figureState.diagrams.find((entry) => entry.id === 'compiled-figure')
+  check('diagrams: the figure is listed as a figure', storedFigure?.kind, 'figure')
+  check('diagrams: the figure produced an SVG artifact', (storedFigure?.artifact?.formats ?? []).includes('svg'), true)
+  check('diagrams: the artifact records the page size', storedFigure?.artifact?.width, 252)
+
   // --- diagram_verify: re-validates, writes nothing, and does not bump the revision
   const patched = await tool('diagram_patch').execute({ id: 'auth-flow', oldString: 'B{OK?}', newString: 'B{Credentials?}' }, exec)
   check('diagrams: patch reports the occurrence count', patched.occurrences, 1)

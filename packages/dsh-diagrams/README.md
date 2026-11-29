@@ -13,8 +13,9 @@ reads, addressed without naming one (`dsh-resource://diagram/library/<id>`).
   (re-validate; no revision bump, report kept), `diagram_publish` (copy into the LIBRARY), `diagram_delete` and
   `diagram_kit` (the vendored design kit: `catalog`, `reference`, `example`, `insert`) — each taking an optional
   `scope` (`conversation` | `library`), a bare id resolving **library-first**.
-- **Three kinds.** `mermaid` and `tikz` are languages; **`html`** is a complete self-contained HTML+SVG
-  document — the shape of the design kit's own examples.
+- **Four kinds.** `mermaid` and `tikz` are languages; **`html`** is a complete self-contained HTML+SVG
+  document — the shape of the design kit's own examples; **`figure`** is a JSON spec the host
+  *compiles* — measured, laid out, routed and emitted as one vector figure (see below).
 - **Every write is validated before storage**, so a broken diagram returns the parser's or compiler's
   line-accurate error. Mermaid is parsed in a **child process** (a DOM stub and the same vendored engine the
   browser uses); TikZ is compiled by the machine's engine (`pdflatex`, else `xelatex`, else `lualatex`); `html`
@@ -33,9 +34,59 @@ reads, addressed without naming one (`dsh-resource://diagram/library/<id>`).
   write. `diagrams` (the index, `sidebar://diagrams`, `priority: 'builtin'`) lists the library, this
   conversation and the **design kit**, with the one guide entry at `order: 40` (after Files 10, Editor 20,
   History 30), and a `tool.call.toolview` card per tool draws it inline.
-- **Export** saves what each kind can actually produce - `mmd`/`md`/`svg`/`png` for Mermaid (no PDF), `tex`/`pdf`/`svg`/`png` for TikZ, `html`/`svg` for the kit (no PNG) - to the **Desktop of the machine running the harness**,
+- **Export** saves what each kind can actually produce - `mmd`/`md`/`svg`/`png` for Mermaid (no PDF), `tex`/`pdf`/`svg`/`png` for TikZ, `html`/`svg` for the kit (no PNG), `json`/`svg`/`png` for a figure (the spec, the compiled vector, and the vector rasterised 3× by the panel) - to the **Desktop of the machine running the harness**,
   create-exclusively; the client names a format, never a path (a browser download is the fallback). An `html`
   diagram exports as `.html` (the composed document a person can open) and `.svg` (the picture inside it).
+
+## The figure compiler (`kind: "figure"`)
+
+A paper figure is not a drawing, it is a **layout problem**: 40–200 labelled boxes, measured type,
+leaders anchored to one byte of a bar, and a print size the journal fixes. The `figure` kind takes a
+JSON spec and compiles it on the host, with no browser and no clock, so the same spec always produces
+the same bytes:
+
+```
+spec → resolve → measure (Core-14 metrics) → place (rows/columns/panels) → route (leaders, arrows, braces)
+     → emit SVG → check geometry (f0–f2) → [the panel rasterises a PNG in the browser]
+```
+
+| | |
+|---|---|
+| rungs | `f0-spec` (JSON, ids, links) → `f1-layout` (inside the page) → `f2-paper` (no overlap, no clipping, legible, greyscale-safe) → `f3-drawn` (the panel reported a picture) |
+| primitives | `rows`, `columns`, `panel`, `text`, `list`, `code`, `strip`, `node`, `matrix`, `badge`, `legend`, `rule`, `spacer`, `stack` |
+| inline markup | `**bold**`, `` `mono` ``, `{tone:text}` |
+| connectors | `leader`, `arrow` (orthogonal, rounded), `brace`; an end is `"id.side"`, or `"strip.meta.bottom"` for one segment |
+| sizes | **points**, because a paper is specified in points: a 7 pt label is `"size": 7` |
+| presets | `ieee-single` 252 pt, `ieee-double` 516, `acm-single` 240, `acm-double` 504, `neurips` 397, `cvpr` 495, `slide` 720, `web` 540 |
+| themes | `paper` (print), `editorial` (the kit's page), `dark` (screen only) |
+| tones | roles, never hex: `ink`, `muted`, `meta`, `tensor`, `link`, `accent`, `warn`, `teal`, `yellow` — each with a luminance, which is what the greyscale check reads |
+| export | `json` (the spec), `svg` (the compiled vector), `png` (rasterised 3× by the panel) |
+
+**Diagnostics are the product.** A spec that would print badly comes back as geometry, not as a
+silent picture:
+
+```
+overlap  "pane-metadata" and "pane-tensors" overlap by 4×9pt around (120, 208).
+print    "card-kv-count" is set at 5.2pt, below the 5.5pt a printed figure can carry.
+fit      "code-tensors" has a line wider than its pane; at 250pt the pane needs 268pt.
+grey     tones "accent" and "link" have almost the same luminance; they merge in black and white.
+```
+
+### The reference corpus
+
+`reference/figures/` is the benchmark, and it is what "paper level" means here. Each entry carries the
+published original (`reference/targets/`), a written `anatomy.md`, the same figure rebuilt as
+`spec.json`, the committed vector in `out/`, and a `rubric.json` of acceptance checks. Two entries ship:
+
+| figure | width | what it proves |
+|---|---|---|
+| `gguf-file-layout` | 516 pt | a byte layout: a weighted strip, a brace, segment-anchored leaders, a boxed pointer tail, two monospaced panes |
+| `neo-motivation` | 516 pt | a motivation plate: three-column reading order, ✗/✓ comparison cards, two property lists, a node pipeline with an arrow, a labelled matrix |
+
+`checks/check-figure-corpus.mjs` rebuilds both, requires byte-identical output twice, fails on drift
+against the committed SVG, and traces every rubric row to a block id and a label in the picture.
+`reference/THIRD-PARTY.md` records each target's provenance, licence and sha256, and deleting a
+target degrades the check to its structural tier instead of breaking it.
 
 ## The Diagram Design kit
 
@@ -84,7 +135,7 @@ table. The kit is *data*, not an engine — it gives the model a third kind to w
 paths with **GET/HEAD/POST only** —
 `/api/dsh-diagrams/{health,state,diagram,document,example,artifact,export,render-report,vendor/mermaid.js}` —
 which is why the engine is one self-contained file on one route (ETag, ~3.4 MB) and why every write, delete
-included, is a POST. Three skills are registered at runtime from the package folder **and** copied by both
+included, is a POST. Four skills are registered at runtime from the package folder **and** copied by both
 installers into `$DSH_HOME/skills` with a `.vncode-<package>` marker, so a person's own skill is never
 overwritten.
 
@@ -95,6 +146,10 @@ overwritten.
   page — inside a **4 MiB source budget per conversation** (charged once on replace, checked on write AND patch,
   `BUDGET` on refusal) and a **16 MiB file cap**.
   `$DSH_HOME/dsh-diagrams/library.json` is the same shape for the whole harness.
+- **A figure is compiled once per spec**: its artifact key is the spec plus `FIGURE_RENDERER_VERSION`,
+  so editing one field recompiles and an engine change invalidates every cached figure instead of
+  serving a picture the current code would not produce. A spec is a document like a TikZ source and
+  lives under the same 256 KiB ceiling.
 - **Cache**: `artifacts/<sha256[0:24]>/{doc.tex,doc.pdf,doc.svg,doc.png,meta.json}`, keyed by engine + renderer
   + normalized source, LRU-pruned at **200 MiB**, **8 MiB** per artifact; a cache hit re-reads the verdict it
   was cached with. An `html` diagram produces no artifact: there is nothing to compile and the frame is the
@@ -122,9 +177,10 @@ overwritten.
 
 ```sh
 node scripts/checks/check-client-bundles.mjs   # tab types, seats, cards, the frame, verdicts
-node scripts/checks/check-node-routes.mjs      # routes, tools, store, kit, compile, export, drift, budgets
+node scripts/checks/check-node-routes.mjs      # routes, tools, store, kit, compile, figure, export, drift, budgets
 node scripts/checks/check-skill-examples.mjs   # every fenced skill example, parsed or compiled
 node packages/dsh-diagrams/checks/check-diagrams-kit.mjs   # the kit, the corpus, the port
+node packages/dsh-diagrams/checks/check-figure-corpus.mjs  # both reference figures: build, determinism, drift, rubric
 ```
 
 `check-diagrams-kit.mjs` travels with this package. It runs the vendored tree's own `--check`, walks all **209**
@@ -137,4 +193,5 @@ node packages/dsh-diagrams/vendor/build.mjs         # re-vendor the pinned Merma
 node packages/dsh-diagrams/vendor/build.mjs --check # fail on drift (offline)
 node packages/dsh-diagrams/vendor/design/build.mjs --check  # re-hash the kit (offline)
 ```
+
 

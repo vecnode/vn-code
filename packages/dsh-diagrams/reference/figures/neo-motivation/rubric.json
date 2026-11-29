@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "figure": "neo-motivation",
+  "claim": "A modular VLM forces three discrete choices; one native primitive stack replaces all three, and a language model loads into it without a separate alignment stage.",
+  "target": "targets/neo-motivation.png",
+  "checks": [
+    {
+      "id": "three-columns",
+      "kind": "structure",
+      "text": "The plate reads left to right in three columns: the choices, the primitives, the modular stack.",
+      "blocks": [
+        "card-discrete",
+        "card-tile",
+        "card-fusion",
+        "panel-primitives",
+        "panel-modular"
+      ]
+    },
+    {
+      "id": "comparison-shape",
+      "kind": "structure",
+      "text": "Each comparison card states the modular choice and the native alternative in the same ✗/✓ shape, so the three can be compared at a glance.",
+      "blocks": [
+        "card-discrete",
+        "card-tile",
+        "card-fusion"
+      ],
+      "labels": [
+        "✗",
+        "✓"
+      ]
+    },
+    {
+      "id": "primitives",
+      "kind": "content",
+      "text": "The middle column names the primitive stack and lists the primitives it is built from.",
+      "blocks": [
+        "panel-primitives"
+      ],
+      "labels": [
+        "Native VLM Primitives",
+        "MHNA",
+        "Pre-Buffer"
+      ]
+    },
+    {
+      "id": "properties",
+      "kind": "content",
+      "text": "Two property lists sit under the two encoder boxes, one for the vision side and one for the language side.",
+      "blocks": [
+        "panel-modular"
+      ],
+      "labels": [
+        "Dense Architecture",
+        "Dense or MoE",
+        "Head Dim",
+        "Layer Num"
+      ]
+    },
+    {
+      "id": "load-arrow",
+      "kind": "structure",
+      "text": "The load step is drawn as one arrow from the language model into the VLM.",
+      "blocks": [
+        "n-llm",
+        "n-vlm",
+        "panel-load"
+      ]
+    },
+    {
+      "id": "attention-matrix",
+      "kind": "structure",
+      "text": "The attention panel carries a grid with two colour regions: frame-wise inside the vision encoder, causal inside the language model.",
+      "blocks": [
+        "attn",
+        "panel-attention"
+      ],
+      "labels": [
+        "frame-wise bi-directional",
+        "causal"
+      ]
+    },
+    {
+      "id": "caption",
+      "kind": "print",
+      "text": "The spec carries a caption that states the claim, and a description that names the figure for a reader who cannot see it."
+    },
+    {
+      "id": "type-floor",
+      "kind": "print",
+      "text": "No type is below 5.5 pt at the printed width."
+    }
+  ],
+  "targetSha256": "f13d5ba00550ed0b9c5df551590e9971463220e143ed9e93860ccf433c80d4f9"
+}
