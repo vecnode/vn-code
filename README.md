@@ -22,7 +22,9 @@
 
 ![vncode: the plugin pack, a Node application - the vncode README header](./assets/vncode-banner7.png)
 
-Cross-platform Node ADE with core [DSH](https://www.deepseek.com/harness/en/) for professional Engineering and Design: every plugin is **Node.js** (plain JavaScript bundles, zero npm dependencies), and so is every launcher - there is no native code in this repository and nothing to compile. The launchers run on **Windows, macOS and Linux**.
+Cross-platform Node ADE with core [DSH](https://www.deepseek.com/harness/en/) for professional Engineering and Design: every plugin is **Node.js** (plain JavaScript bundles, zero npm dependencies), and so is every launcher - the **plugin pack** has no native code and nothing to compile. The launchers run on **Windows, macOS and Linux**.
+
+A separate optional **native companion** app - a Rust desktop control surface for an owned headless DSH runtime - lives in [`native/`](native/README.md). It is built with [vn-core](https://github.com/vecnode/vn-core) and is not part of the plugin install target or the web profile; nothing in the pack installs, loads, or builds it, so the pack still runs on Node.js and npm alone. The release zip is the tracked repository tree, so the companion's source travels with it, but it is not a bundle or a launcher.
 
 
 ## Run
@@ -47,6 +49,24 @@ harness under **Settings > Models**, or put that line in `<home>/.env`.
 
 The URL is opened only when it names a **loopback** address, and the launch token is never
 written to a file - both rules are in [SECURITY.md](SECURITY.md).
+
+## Native companion (optional)
+
+[`native/`](native/README.md) contains `vn-code`, a pure-safe Rust desktop app built with
+[vn-core](https://github.com/vecnode/vn-core) and the fork's
+[dsh-rust-sdk](https://github.com/vecnode/dsh-rust-sdk) lifecycle branch. It starts and
+owns a headless `dsh --profile sdk` child, shows its PID, status, server version and
+stderr, sends prompts, and force-closes it. The Rust supervisor thread is separate from
+the egui frame thread, so no SDK call blocks the window.
+
+```sh
+cargo run --manifest-path native/Cargo.toml
+```
+
+It needs Rust 1.95 or newer and a directly executable DSH runtime (a `.exe` on Windows;
+npm's `.cmd`/`.ps1` shim is rejected by the SDK). The app keeps its own data folder and
+harness home. It cannot attach to a DSH web process that is already running yet; that is
+future work in the SDK's [architecture](https://github.com/vecnode/dsh-rust-sdk/blob/feat/process-lifecycle/ARCHITECTURE.md).
 
 ## Plugins
 
