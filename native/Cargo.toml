@@ -15,7 +15,7 @@ vn-shell = { git = "https://github.com/vecnode/vn-core", tag = "v0.5.8", package
 vn-ui = { git = "https://github.com/vecnode/vn-core", tag = "v0.5.8", package = "vn-ui" }
 # The fork's process-lifecycle branch. Pinned to an exact revision so the
 # native companion builds the same library commit it was reviewed with.
-deepseek-harness-sdk = { git = "https://github.com/vecnode/dsh-rust-sdk", rev = "7706e25fb4af7b6ee160ba4adb2d5a374a4058be" }
+deepseek-harness-sdk = { git = "https://github.com/vecnode/dsh-rust-sdk", rev = "116c723e7b2df2509de7d4e5ce1257ee51ccd81e" }
 egui = "0.37.0"
 eframe = { version = "0.37.0", default-features = false, features = [
     "default_fonts",
