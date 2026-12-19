@@ -11,10 +11,15 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
 ## Hard rules — do not break these
 
 1. **One install target.** The web profile only. No desktop edition, no
-   `-Target desktop`, no desktop detection, **no window and no web view** — and no
-   native code at all: this repository is Node/TS/JS, and a compiler is not among its
-   build dependencies. `scripts/run-web.*` IS the front door: it decides the home, runs
-   the pinned `dsh web --no-open`, watches the ready line and opens the tab in Chrome. It
+   `-Target desktop`, no desktop detection, **no window and no web view** in the plugin
+   pack, and no native code in `packages/`, `scripts/` or the launch path: the pack is
+   Node/TS/JS, and a compiler is not among its build dependencies. The optional native
+   companion under `native/` is a separate Rust consumer with its own Cargo build; it is
+   not part of the install target, the profile loader, or a bundle, and no installer
+   builds it. The release zip is the tracked tree and therefore carries its source, but
+   the pack's installer still ignores it. `scripts/run-web.*` IS the front door: it
+   decides the home, runs the pinned `dsh web --no-open`, watches the ready line and
+   opens the tab in Chrome. It
    starts no second server, holds no port of its own and draws nothing, and it must keep
    working on a machine that has nothing but Node.js and npm.
 2. **Nothing patches core.** A row change is a new bundle layer.
@@ -56,16 +61,20 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
    the harness already on disk.
 8. **CI proves the tree; the checks prove the change.** `.github/workflows/ci.yml` is
    one job in a `node:24` container - the runtime `package.json` declares - running
-   `check-no-secrets.mjs` and `check-scripts.mjs` behind a Node floor assertion. There is
-   no compiler, no build and no per-OS matrix, because nothing here is native. **A push
-   to `main` starts no CI at all**: commits and pushes are free, and CI runs at the
-   boundaries (a PR, a manual dispatch, or the cut). A release publishes **one**
-   artefact: `vncode-<version>.zip`, a zip of this repository at the tag, which is the
-   whole distribution. The checks in `scripts/checks/` are still run by hand; they are
-   the contract, and `scripts/checks/README.md` lists them.
+   `check-no-secrets.mjs` and `check-scripts.mjs` behind a Node floor assertion. The
+   plugin pack has no compiler, no build and no per-OS matrix, because it is not native;
+   the optional `native/` crate has its own Cargo build and is not built by this Node
+   job. **A push to `main` starts no CI at all**: commits and pushes are free, and CI
+   runs at the boundaries (a PR, a manual dispatch, or the cut). A release publishes
+   **one** artefact: `vncode-<version>.zip`, a zip of this repository at the tag, which
+   is the whole distribution. The checks in `scripts/checks/` are still run by hand; they
+   are the contract, and `scripts/checks/README.md` lists them.
 
 ## Layout
 
+- `native/` — the optional Rust companion app (`vn-code`), built with `vn-core` and the
+  fork's `dsh-rust-sdk` lifecycle branch. It has its own Cargo build, data folder and
+  `README.md`; it is not a plugin bundle and not part of the install target.
 - `packages/<bundle>/` — one standalone bundle per plugin, each with its own
   one-page README: `dsh-vn-master` (final layer), `dsh-rightbar` +
   `dsh-rightbar-files` (the right bar and its Files tab), `dsh-deliverables`

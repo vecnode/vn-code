@@ -1,5 +1,7 @@
 # Local tooling & scratch
 node_modules/
+# The optional native companion's Cargo build tree.
+/native/target/
 # ANCHORED to the repository root, and it has to be: this is where the installer
 # bootstraps pnpm. A bare `tools/` matches a directory of that name at ANY depth -
 # which silently swallowed scripts/tools/ (the maintainer scripts) until
