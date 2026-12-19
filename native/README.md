@@ -72,7 +72,7 @@ and `panic` outside tests.
 
 - `vn-core`, `vn-platform`, `vn-shell`, `vn-ui` at tag `v0.5.8`.
 - `deepseek-harness-sdk` pinned to the fork's process-lifecycle revision
-  `116c723e7b2df2509de7d4e5ce1257ee51ccd81e`. Bump the `rev` when the fork moves.
+  `f966d0b330f085f32f1e4fcc7ca416d2f5635b46`. Bump the `rev` when the fork moves.
 - `egui`/`eframe` 0.37, matching vn-core's pinned window stack.
 
 The lockfile is committed. `cargo fmt --check`, `cargo clippy --all-targets -- -D

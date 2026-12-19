@@ -716,7 +716,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "deepseek-harness-sdk"
 version = "0.2.4"
-source = "git+https://github.com/vecnode/dsh-rust-sdk?rev=116c723e7b2df2509de7d4e5ce1257ee51ccd81e#116c723e7b2df2509de7d4e5ce1257ee51ccd81e"
+source = "git+https://github.com/vecnode/dsh-rust-sdk?rev=f966d0b330f085f32f1e4fcc7ca416d2f5635b46#f966d0b330f085f32f1e4fcc7ca416d2f5635b46"
 dependencies = [
  "nix 0.29.0",
  "serde",
