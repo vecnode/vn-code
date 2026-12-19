@@ -609,7 +609,9 @@ version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a68fa787550392a9d58f44c21a3022cfb3ea3e2458b7f85d3b399d0ceeccf409"
 dependencies = [
+ "async-trait",
  "nix 0.27.1",
+ "tokio",
  "winapi",
 ]
 
@@ -715,8 +717,8 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "deepseek-harness-sdk"
-version = "0.2.4"
-source = "git+https://github.com/vecnode/dsh-rust-sdk?rev=f966d0b330f085f32f1e4fcc7ca416d2f5635b46#f966d0b330f085f32f1e4fcc7ca416d2f5635b46"
+version = "0.2.5"
+source = "git+https://github.com/vecnode/dsh-rust-sdk?rev=dc9c26807c1e7fae91474cb0749f2560a50370c6#dc9c26807c1e7fae91474cb0749f2560a50370c6"
 dependencies = [
  "nix 0.29.0",
  "serde",
@@ -3163,9 +3165,11 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vn-code"
 version = "0.1.0"
 dependencies = [
+ "command-group",
  "deepseek-harness-sdk",
  "eframe",
  "egui",
+ "serde_json",
  "tokio",
  "vn-core",
  "vn-platform",

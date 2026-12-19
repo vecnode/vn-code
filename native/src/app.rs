@@ -1,15 +1,20 @@
-//! The egui window: a thin, non-blocking control surface over the worker.
+//! The egui window: a thin, non-blocking control surface over the two workers.
 //!
-//! Nothing here awaits an SDK call or holds a protocol lock. Each frame drains
-//! worker events, reads the lock-free [`ProcessMonitor`] status, draws one page,
-//! and sends commands. The supervisor thread in `worker.rs` owns all async I/O.
+//! Nothing here awaits an SDK call, holds a protocol lock, or waits for the web
+//! launcher. Each frame drains worker events, reads the lock-free runtime
+//! status, draws the Runtime page and its modals, and sends commands. The
+//! supervisor threads own all async I/O and the harness process trees.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
-use deepseek_harness_sdk::{ProcessExit, ProcessMonitor, ProcessStatus};
-use egui::{Align, Color32, Layout, RichText, ScrollArea, TextEdit, Ui};
+use deepseek_harness_sdk::{Notification, ProcessExit, ProcessMonitor, ProcessStatus};
+use egui::{
+    Align, Color32, Frame, Label, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit, Ui,
+};
+use serde_json::Value;
 use vn_core::notice::Notice;
 use vn_platform::paths::Paths;
 use vn_shell::chrome::{Chrome, FrameOutput, ShellEvent, View};
@@ -18,52 +23,56 @@ use vn_shell::prefs::Prefs;
 use vn_ui::icons::Icon;
 use vn_ui::theme::{Palette, palette};
 
+use crate::web_worker::{Command as WebCommand, Event as WebEvent, WebWorker};
 use crate::worker::{Command, Event, Worker};
 
-/// Keep the window's diagnostic log bounded; the SDK retains its own stderr
-/// tail and the worker sends each line here as it arrives.
+/// Keep each in-memory diagnostic log bounded.
 const LOG_LIMIT: usize = 2_000;
+const ACTIVITY_LIMIT: usize = 200;
 
-/// The native app's two pages.
+/// The native app's single page: Log and Setup are modals in the page header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pane {
     Runtime,
-    Log,
 }
 
 impl vn_shell::screen::Screen for Pane {
-    const ALL: &'static [Self] = &[Self::Runtime, Self::Log];
+    const ALL: &'static [Self] = &[Self::Runtime];
 
     fn slug(self) -> &'static str {
-        match self {
-            Self::Runtime => "runtime",
-            Self::Log => "log",
-        }
+        "runtime"
     }
 
     fn label(self) -> &'static str {
-        match self {
-            Self::Runtime => "Runtime",
-            Self::Log => "Log",
-        }
+        "Runtime"
     }
 
     fn subtitle(self) -> &'static str {
-        match self {
-            Self::Runtime => "Run a local DSH runtime and send it a turn.",
-            Self::Log => "Stderr and lifecycle output, newest last.",
-        }
+        "Start the web harness or control a local SDK session."
     }
 
     fn icon(self) -> Icon {
-        match self {
-            Self::Runtime => Icon::Activity,
-            Self::Log => Icon::Document,
-        }
+        Icon::Activity
     }
 
     fn fills_width(self) -> bool {
-        matches!(self, Self::Log)
+        false
+    }
+}
+
+/// Which local runtime the Start/Stop controls and the main card describe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    WebHarness,
+    SdkSession,
+}
+
+impl Target {
+    fn label(self) -> &'static str {
+        match self {
+            Self::WebHarness => "web harness",
+            Self::SdkSession => "SDK session",
+        }
     }
 }
 
@@ -72,316 +81,95 @@ impl vn_shell::screen::Screen for Pane {
 enum Action {
     Start,
     Stop,
-    Send,
-    ClearLog,
+    Resume,
+    NewSession,
+    SetWorkingDirectory,
+    WaitIdle,
+    OpenLog,
+    OpenSetup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum WebPhase {
+    #[default]
+    Stopped,
+    Starting,
+    Running,
+    Exited {
+        success: bool,
+        code: Option<i32>,
+    },
+}
+
+impl WebPhase {
+    fn is_active(self) -> bool {
+        matches!(self, Self::Starting | Self::Running)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SessionView {
+    id: String,
+    state: String,
+    cwd: Option<String>,
 }
 
 #[derive(Debug, Default)]
-struct ResponseState {
-    text: String,
-    finish_reason: Option<String>,
+struct SessionStats {
+    events: u64,
+    notifications: u64,
+    tool_calls: u64,
+    last_method: String,
+    active_subagents: HashSet<String>,
 }
 
-/// What the page needs this frame, held separately from the app so the chrome
-/// can be borrowed mutably at the same time.
-struct PageState<'a> {
-    runtime_path: &'a mut String,
-    working_dir: &'a mut String,
-    dsh_home: &'a Path,
-    prompt: &'a mut String,
-    response: &'a ResponseState,
-    logs: &'a [String],
-    status: Option<ProcessStatus>,
-    pid: Option<u32>,
-    version: Option<&'a str>,
-    busy: bool,
-    running: bool,
+#[derive(Debug, Clone)]
+struct ActivityRow {
+    kind: String,
+    detail: String,
 }
 
-impl PageState<'_> {
-    fn show(&mut self, ui: &mut Ui, pane: Pane) -> Vec<Action> {
-        match pane {
-            Pane::Runtime => self.runtime(ui),
-            Pane::Log => self.log(ui),
-        }
-    }
-
-    fn runtime(&mut self, ui: &mut Ui) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let palette = palette(ui.ctx());
-        let editable = !self.running && !self.busy;
-
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Local runtime")
-                    .size(18.0)
-                    .strong()
-                    .color(palette.text),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        self.running || self.busy,
-                        egui::Button::new(RichText::new("Stop").strong()),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::Stop);
-                }
-                if ui
-                    .add_enabled(
-                        !self.running && !self.busy,
-                        egui::Button::new(RichText::new("Start").strong()),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::Start);
-                }
-            });
-        });
-        ui.add_space(6.0);
-
-        let (status_text, status_color) =
-            status_line(self.status, self.pid, self.version, &palette);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(status_text).color(status_color));
-            ui.label(
-                RichText::new(format!("harness home: {}", self.dsh_home.display()))
-                    .small()
-                    .color(palette.text_3),
-            );
-        });
-        ui.add_space(4.0);
-
-        ui.add_enabled_ui(editable, |ui| {
-            ui.label(RichText::new("Runtime executable").color(palette.text_2));
-            ui.add(
-                TextEdit::singleline(self.runtime_path)
-                    .hint_text("empty: use DSH_RUNTIME_BIN (direct .exe on Windows)")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.label(RichText::new("Working directory").color(palette.text_2));
-            ui.add(
-                TextEdit::singleline(self.working_dir)
-                    .hint_text("empty: use the process working directory")
-                    .desired_width(f32::INFINITY),
-            );
-        });
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(RichText::new("Prompt").color(palette.text_2));
-        ui.add(
-            TextEdit::multiline(self.prompt)
-                .hint_text("Send one turn to the running agent")
-                .desired_rows(4)
-                .desired_width(f32::INFINITY),
-        );
-        let can_send = self.running && !self.busy && !self.prompt.trim().is_empty();
-        if ui
-            .add_enabled(can_send, egui::Button::new(RichText::new("Send").strong()))
-            .clicked()
-        {
-            actions.push(Action::Send);
-        }
-
-        if !self.response.text.is_empty() || self.response.finish_reason.is_some() {
-            ui.add_space(8.0);
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Response").strong().color(palette.text));
-                if let Some(reason) = &self.response.finish_reason {
-                    ui.label(
-                        RichText::new(format!("finish: {reason}"))
-                            .small()
-                            .color(palette.text_3),
-                    );
-                }
-            });
-            ScrollArea::vertical()
-                .max_height(280.0)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.label(RichText::new(&self.response.text).color(palette.text));
-                });
-        }
-
-        actions
-    }
-
-    fn log(&mut self, ui: &mut Ui) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let palette = palette(ui.ctx());
-
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Runtime log")
-                    .size(18.0)
-                    .strong()
-                    .color(palette.text),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(!self.logs.is_empty(), egui::Button::new("Clear"))
-                    .clicked()
-                {
-                    actions.push(Action::ClearLog);
-                }
-            });
-        });
-        ui.add_space(6.0);
-
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.logs.is_empty() {
-                    ui.label(RichText::new("No runtime output yet.").color(palette.text_3));
-                }
-                for line in self.logs {
-                    ui.label(RichText::new(line).monospace().color(palette.text_2));
-                }
-            });
-
-        actions
-    }
-}
-
-/// The native app state, including the worker that owns the Tokio runtime.
-pub(crate) struct App {
-    chrome: Chrome,
-    prefs: Prefs,
-    worker: Worker,
-    dsh_home: PathBuf,
+struct SdkState {
     runtime_path: String,
     working_dir: String,
-    prompt: String,
-    response: ResponseState,
-    logs: Vec<String>,
     generation: u64,
     busy: bool,
     status: Option<ProcessStatus>,
     pid: Option<u32>,
     version: Option<String>,
+    server_name: Option<String>,
     monitor: Option<ProcessMonitor>,
-    notice: Option<Notice>,
+    logs: Vec<String>,
+    session_id_field: String,
+    cwd_field: String,
+    session: Option<SessionView>,
+    stats: SessionStats,
+    activity: Vec<ActivityRow>,
 }
 
-impl App {
-    /// Build the window state and start the supervisor thread.
-    pub(crate) fn new(meta: AppMeta, prefs: Prefs, paths: Paths) -> Self {
-        let runtime_path = std::env::var("DSH_RUNTIME_BIN").unwrap_or_default();
-        let working_dir = std::env::current_dir()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default();
-        let dsh_home = paths.data_dir.join("dsh-home");
-        let worker = Worker::spawn(paths);
-        let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
+impl SdkState {
+    fn new(runtime_path: String, working_dir: String) -> Self {
         Self {
-            chrome,
-            prefs,
-            worker,
-            dsh_home,
             runtime_path,
             working_dir,
-            prompt: String::new(),
-            response: ResponseState::default(),
-            logs: Vec::new(),
             generation: 0,
             busy: false,
             status: None,
             pid: None,
             version: None,
+            server_name: None,
             monitor: None,
-            notice: None,
+            logs: Vec::new(),
+            session_id_field: String::new(),
+            cwd_field: String::new(),
+            session: None,
+            stats: SessionStats::default(),
+            activity: Vec::new(),
         }
     }
 
     fn is_running(&self) -> bool {
         self.status.is_some_and(ProcessStatus::is_running)
-    }
-
-    fn drain_events(&mut self) {
-        loop {
-            match self.worker.events.try_recv() {
-                Ok(event) => self.accept(event),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.busy = false;
-                    self.notice = Some(Notice::error("the runtime supervisor stopped"));
-                    break;
-                }
-            }
-        }
-    }
-
-    fn accept(&mut self, event: Event) {
-        match event {
-            Event::Started {
-                generation,
-                pid,
-                version,
-                monitor,
-            } => {
-                if generation != self.generation {
-                    return;
-                }
-                self.pid = Some(pid);
-                self.version = Some(version.clone());
-                self.status = Some(monitor.status());
-                self.monitor = Some(monitor);
-                self.busy = false;
-                self.push_log(format!("runtime started: pid {pid}, dsh {version}"));
-            }
-            Event::Stderr { generation, line } => {
-                if generation == self.generation {
-                    self.push_log(format!("stderr: {line}"));
-                }
-            }
-            Event::Exited { generation, exit } => {
-                if generation == self.generation {
-                    self.status = Some(ProcessStatus::Exited(exit));
-                    self.push_log(exit_line(exit));
-                }
-            }
-            Event::Response {
-                generation,
-                text,
-                finish_reason,
-            } => {
-                if generation == self.generation {
-                    self.response = ResponseState {
-                        text,
-                        finish_reason,
-                    };
-                    self.busy = false;
-                    self.push_log("turn completed".to_string());
-                }
-            }
-            Event::Error {
-                generation,
-                message,
-            } => {
-                if generation.is_none() || generation == Some(self.generation) {
-                    self.notice = Some(Notice::error(message.clone()));
-                    self.push_log(format!("error: {message}"));
-                    self.busy = false;
-                }
-            }
-            Event::Stopped { generation } => {
-                if generation == self.generation {
-                    self.busy = false;
-                    self.push_log("runtime stopped".to_string());
-                }
-            }
-        }
-    }
-
-    fn refresh_status(&mut self) {
-        if let Some(monitor) = &self.monitor {
-            self.status = Some(monitor.status());
-        }
     }
 
     fn push_log(&mut self, line: String) {
@@ -391,66 +179,580 @@ impl App {
         self.logs.push(line);
     }
 
-    fn start(&mut self) {
-        if self.busy || self.is_running() {
-            return;
+    fn clear_session(&mut self) {
+        self.session = None;
+        self.stats = SessionStats::default();
+        self.activity.clear();
+    }
+}
+
+struct WebState {
+    generation: u64,
+    phase: WebPhase,
+    busy: bool,
+    pid: Option<u32>,
+    version: Option<String>,
+    repo: Option<String>,
+    launcher: Option<String>,
+    home: Option<String>,
+    address: Option<String>,
+    port: String,
+    logs: Vec<String>,
+}
+
+impl Default for WebState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            phase: WebPhase::Stopped,
+            busy: false,
+            pid: None,
+            version: None,
+            repo: None,
+            launcher: None,
+            home: None,
+            address: None,
+            port: String::new(),
+            logs: Vec::new(),
         }
-        self.generation = self.generation.wrapping_add(1);
-        self.busy = true;
-        self.notice = None;
-        self.monitor = None;
-        self.status = None;
-        self.pid = None;
-        self.version = None;
-        self.response = ResponseState::default();
-        self.logs.clear();
-        let command = Command::Start {
-            generation: self.generation,
-            runtime_path: self.runtime_path.clone(),
-            working_dir: self.working_dir.clone(),
+    }
+}
+
+impl WebState {
+    fn push_log(&mut self, line: String) {
+        if self.logs.len() >= LOG_LIMIT {
+            self.logs.remove(0);
+        }
+        self.logs.push(line);
+    }
+}
+
+/// The native app state, including both supervisor threads.
+pub(crate) struct App {
+    chrome: Chrome,
+    prefs: Prefs,
+    sdk_worker: Worker,
+    web_worker: WebWorker,
+    dsh_home: PathBuf,
+    target: Target,
+    sdk: SdkState,
+    web: WebState,
+    log_open: bool,
+    setup_open: bool,
+    notice: Option<Notice>,
+}
+
+impl App {
+    /// Build the window state and start the two supervisor threads.
+    pub(crate) fn new(meta: AppMeta, prefs: Prefs, paths: Paths) -> Self {
+        let runtime_path = std::env::var("DSH_RUNTIME_BIN").unwrap_or_default();
+        let working_dir = std::env::current_dir()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let dsh_home = paths.data_dir.join("dsh-home");
+        let sdk_worker = Worker::spawn(paths);
+        let web_worker = WebWorker::spawn();
+        let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
+        // If the user already selected an SDK runtime, that is the more
+        // specific target; otherwise the web harness is the working default.
+        let target = if runtime_path.trim().is_empty() {
+            Target::WebHarness
+        } else {
+            Target::SdkSession
         };
-        if !self.worker.send(command) {
-            self.busy = false;
-            self.notice = Some(Notice::error("the runtime supervisor is not running"));
+        Self {
+            chrome,
+            prefs,
+            sdk_worker,
+            web_worker,
+            dsh_home,
+            target,
+            sdk: SdkState::new(runtime_path, working_dir),
+            web: WebState::default(),
+            log_open: false,
+            setup_open: false,
+            notice: None,
         }
     }
 
-    fn stop(&mut self) {
-        if !self.busy && !self.is_running() {
-            return;
+    fn any_active(&self) -> bool {
+        self.sdk.busy || self.sdk.is_running() || self.web.busy || self.web.phase.is_active()
+    }
+
+    fn drain_events(&mut self) {
+        loop {
+            match self.sdk_worker.events.try_recv() {
+                Ok(event) => self.accept_sdk(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.sdk.busy = false;
+                    self.notice = Some(Notice::error("the SDK supervisor stopped"));
+                    break;
+                }
+            }
         }
-        self.busy = true;
-        self.notice = None;
-        if !self.worker.send(Command::Stop) {
-            self.busy = false;
-            self.notice = Some(Notice::error("the runtime supervisor is not running"));
+        loop {
+            match self.web_worker.events.try_recv() {
+                Ok(event) => self.accept_web(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.web.busy = false;
+                    self.notice = Some(Notice::error("the web-harness supervisor stopped"));
+                    break;
+                }
+            }
         }
     }
 
-    fn send(&mut self) {
-        if !self.is_running() || self.busy {
+    fn accept_sdk(&mut self, event: Event) {
+        match event {
+            Event::Started {
+                generation,
+                pid,
+                version,
+                server_name,
+                monitor,
+            } => {
+                if generation != self.sdk.generation {
+                    return;
+                }
+                self.sdk.pid = Some(pid);
+                self.sdk.version = Some(version.clone());
+                self.sdk.server_name = Some(server_name);
+                self.sdk.status = Some(monitor.status());
+                self.sdk.monitor = Some(monitor);
+                self.sdk.busy = false;
+                self.sdk.clear_session();
+                self.sdk
+                    .push_log(format!("runtime started: pid {pid}, dsh {version}"));
+            }
+            Event::Stderr { generation, line } => {
+                if generation == self.sdk.generation {
+                    self.sdk.push_log(format!("stderr: {line}"));
+                }
+            }
+            Event::Exited { generation, exit } => {
+                if generation == self.sdk.generation {
+                    self.sdk.status = Some(ProcessStatus::Exited(exit));
+                    self.sdk.push_log(exit_line(exit));
+                }
+            }
+            Event::Session {
+                generation,
+                session_id,
+                cwd,
+                state,
+            } => {
+                if generation != self.sdk.generation {
+                    return;
+                }
+                self.sdk.session_id_field = session_id.clone();
+                self.sdk.cwd_field = cwd.clone().unwrap_or_default();
+                self.sdk.session = Some(SessionView {
+                    id: session_id.clone(),
+                    state,
+                    cwd,
+                });
+                self.sdk.stats = SessionStats::default();
+                self.sdk.activity.clear();
+                self.sdk.busy = false;
+                self.sdk.push_log(format!("session active: {session_id}"));
+            }
+            Event::Cwd { generation, cwd } => {
+                if generation != self.sdk.generation {
+                    return;
+                }
+                self.sdk.cwd_field = cwd.clone();
+                if let Some(session) = self.sdk.session.as_mut() {
+                    session.cwd = Some(cwd);
+                }
+                self.sdk.busy = false;
+            }
+            Event::Notification {
+                generation,
+                session_id,
+                notification,
+            } => {
+                if generation == self.sdk.generation {
+                    self.record_notification(session_id, notification);
+                }
+            }
+            Event::WaitDone { generation } => {
+                if generation == self.sdk.generation {
+                    self.sdk.busy = false;
+                    self.sdk.push_log("wait: session tree is idle".to_string());
+                }
+            }
+            Event::Error {
+                generation,
+                message,
+            } => {
+                if generation.is_none() || generation == Some(self.sdk.generation) {
+                    self.notice = Some(Notice::error(message.clone()));
+                    self.sdk.push_log(format!("error: {message}"));
+                    self.sdk.busy = false;
+                }
+            }
+            Event::Stopped { generation } => {
+                if generation == self.sdk.generation {
+                    self.sdk.busy = false;
+                    self.sdk.clear_session();
+                    self.sdk.push_log("runtime stopped".to_string());
+                }
+            }
+        }
+    }
+
+    fn accept_web(&mut self, event: WebEvent) {
+        match event {
+            WebEvent::Started {
+                generation,
+                pid,
+                version,
+                repo,
+                launcher,
+            } => {
+                if generation != self.web.generation {
+                    return;
+                }
+                self.web.phase = WebPhase::Starting;
+                self.web.busy = false;
+                self.web.pid = Some(pid);
+                self.web.version = Some(version.clone());
+                self.web.repo = Some(repo);
+                self.web.launcher = Some(launcher);
+                self.web
+                    .push_log(format!("web harness starting: pid {pid}, dsh {version}"));
+            }
+            WebEvent::Output {
+                generation,
+                line,
+                stderr,
+            } => {
+                if generation == self.web.generation {
+                    if stderr {
+                        self.web.push_log(format!("stderr: {line}"));
+                    } else {
+                        self.web.push_log(line);
+                    }
+                }
+            }
+            WebEvent::Address {
+                generation,
+                address,
+            } => {
+                if generation == self.web.generation {
+                    self.web.address = Some(address.clone());
+                    self.web.phase = WebPhase::Running;
+                    self.web.push_log(format!("web harness ready at {address}"));
+                }
+            }
+            WebEvent::Home { generation, home } => {
+                if generation == self.web.generation {
+                    self.web.home = Some(home);
+                }
+            }
+            WebEvent::Exited {
+                generation,
+                success,
+                code,
+            } => {
+                if generation == self.web.generation {
+                    self.web.phase = WebPhase::Exited { success, code };
+                    self.web.busy = false;
+                    self.web.push_log(format!(
+                        "web harness exited: {}, {}",
+                        code_text(code),
+                        if success { "success" } else { "not clean" }
+                    ));
+                }
+            }
+            WebEvent::Error {
+                generation,
+                message,
+            } => {
+                if generation.is_none() || generation == Some(self.web.generation) {
+                    self.notice = Some(Notice::error(message.clone()));
+                    self.web.push_log(format!("error: {message}"));
+                    self.web.busy = false;
+                    self.web.phase = WebPhase::Stopped;
+                    self.web.address = None;
+                }
+            }
+            WebEvent::Stopped { generation } => {
+                if generation == self.web.generation {
+                    self.web.busy = false;
+                    self.web.phase = WebPhase::Stopped;
+                    self.web.address = None;
+                    self.web.push_log("web harness stopped".to_string());
+                }
+            }
+        }
+    }
+
+    fn refresh_status(&mut self) {
+        if let Some(monitor) = &self.sdk.monitor {
+            self.sdk.status = Some(monitor.status());
+        }
+    }
+
+    fn start_sdk(&mut self) {
+        if self.any_active() {
             return;
         }
-        let text = self.prompt.trim();
-        if text.is_empty() {
-            return;
-        }
-        self.busy = true;
+        self.sdk.generation = self.sdk.generation.wrapping_add(1);
+        self.sdk.busy = true;
         self.notice = None;
-        if !self.worker.send(Command::Send {
-            text: text.to_string(),
+        self.sdk.monitor = None;
+        self.sdk.status = None;
+        self.sdk.pid = None;
+        self.sdk.version = None;
+        self.sdk.server_name = None;
+        self.sdk.logs.clear();
+        self.sdk.clear_session();
+        if !self.sdk_worker.send(Command::Start {
+            generation: self.sdk.generation,
+            runtime_path: self.sdk.runtime_path.clone(),
+            working_dir: self.sdk.working_dir.clone(),
         }) {
-            self.busy = false;
-            self.notice = Some(Notice::error("the runtime supervisor is not running"));
+            self.sdk.busy = false;
+            self.notice = Some(Notice::error("the SDK supervisor is not running"));
+        }
+    }
+
+    fn start_web(&mut self) {
+        if self.any_active() {
+            return;
+        }
+        let port = self.web.port.trim();
+        let port = if port.is_empty() {
+            None
+        } else {
+            match port.parse::<u16>() {
+                Ok(0) => None,
+                Ok(port) => Some(port),
+                Err(_) => {
+                    self.notice = Some(Notice::error(
+                        "web port must be a number between 1 and 65535",
+                    ));
+                    return;
+                }
+            }
+        };
+        self.web.generation = self.web.generation.wrapping_add(1);
+        self.web.busy = true;
+        self.notice = None;
+        self.web.phase = WebPhase::Starting;
+        self.web.pid = None;
+        self.web.version = None;
+        self.web.repo = None;
+        self.web.launcher = None;
+        self.web.home = None;
+        self.web.address = None;
+        self.web.logs.clear();
+        if !self.web_worker.send(WebCommand::Start {
+            generation: self.web.generation,
+            port,
+        }) {
+            self.web.busy = false;
+            self.web.phase = WebPhase::Stopped;
+            self.notice = Some(Notice::error("the web-harness supervisor is not running"));
+        }
+    }
+
+    fn stop_sdk(&mut self) {
+        if !self.sdk.busy && !self.sdk.is_running() {
+            return;
+        }
+        self.sdk.busy = true;
+        self.notice = None;
+        if !self.sdk_worker.send(Command::Stop) {
+            self.sdk.busy = false;
+            self.notice = Some(Notice::error("the SDK supervisor is not running"));
+        }
+    }
+
+    fn stop_web(&mut self) {
+        if !self.web.busy && !self.web.phase.is_active() {
+            return;
+        }
+        self.web.busy = true;
+        self.notice = None;
+        if !self.web_worker.send(WebCommand::Stop) {
+            self.web.busy = false;
+            self.notice = Some(Notice::error("the web-harness supervisor is not running"));
+        }
+    }
+
+    fn new_session(&mut self) {
+        if !self.sdk.is_running() || self.sdk.busy {
+            return;
+        }
+        self.sdk.busy = true;
+        self.notice = None;
+        self.sdk.clear_session();
+        if !self.sdk_worker.send(Command::NewSession) {
+            self.sdk.busy = false;
+            self.notice = Some(Notice::error("the SDK supervisor is not running"));
+        }
+    }
+
+    fn resume_session(&mut self) {
+        if !self.sdk.is_running() || self.sdk.busy {
+            return;
+        }
+        let session_id = self.sdk.session_id_field.trim().to_string();
+        if session_id.is_empty() {
+            return;
+        }
+        self.sdk.busy = true;
+        self.notice = None;
+        self.sdk.clear_session();
+        if !self.sdk_worker.send(Command::ResumeSession { session_id }) {
+            self.sdk.busy = false;
+            self.notice = Some(Notice::error("the SDK supervisor is not running"));
+        }
+    }
+
+    fn set_working_directory(&mut self) {
+        if !self.sdk.is_running() || self.sdk.busy || self.sdk.session.is_none() {
+            return;
+        }
+        let path = self.sdk.cwd_field.trim();
+        if path.is_empty() {
+            return;
+        }
+        self.sdk.busy = true;
+        self.notice = None;
+        if !self.sdk_worker.send(Command::SetWorkingDir {
+            path: path.to_string(),
+        }) {
+            self.sdk.busy = false;
+            self.notice = Some(Notice::error("the SDK supervisor is not running"));
+        }
+    }
+
+    fn wait_idle(&mut self) {
+        if !self.sdk.is_running() || self.sdk.busy || self.sdk.session.is_none() {
+            return;
+        }
+        self.sdk.busy = true;
+        self.notice = None;
+        if !self.sdk_worker.send(Command::WaitIdle) {
+            self.sdk.busy = false;
+            self.notice = Some(Notice::error("the SDK supervisor is not running"));
         }
     }
 
     fn handle(&mut self, action: Action) {
         match action {
-            Action::Start => self.start(),
-            Action::Stop => self.stop(),
-            Action::Send => self.send(),
-            Action::ClearLog => self.logs.clear(),
+            Action::Start => match self.target {
+                Target::WebHarness => self.start_web(),
+                Target::SdkSession => self.start_sdk(),
+            },
+            Action::Stop => match self.target {
+                Target::WebHarness => self.stop_web(),
+                Target::SdkSession => self.stop_sdk(),
+            },
+            Action::Resume => self.resume_session(),
+            Action::NewSession => self.new_session(),
+            Action::SetWorkingDirectory => self.set_working_directory(),
+            Action::WaitIdle => self.wait_idle(),
+            Action::OpenLog => {
+                self.log_open = true;
+                self.setup_open = false;
+            }
+            Action::OpenSetup => {
+                self.setup_open = true;
+                self.log_open = false;
+            }
+        }
+    }
+
+    fn record_notification(&mut self, _session_id: String, notification: Notification) {
+        let Some(current_id) = self.sdk.session.as_ref().map(|s| s.id.clone()) else {
+            return;
+        };
+        self.sdk.stats.notifications += 1;
+        let method = notification.method.clone();
+        self.sdk.stats.last_method = method.clone();
+
+        let (kind, detail) = match method.as_str() {
+            "session.status" => {
+                if let Some(Ok(status)) = notification.session_status() {
+                    if status.session_id == current_id
+                        && let Some(session) = self.sdk.session.as_mut()
+                    {
+                        session.state = status.status.clone();
+                    }
+                    (method, status.status)
+                } else {
+                    (method, String::new())
+                }
+            }
+            "session.event" => {
+                if let Some(Ok(event)) = notification.session_event() {
+                    let event_type = event
+                        .event
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("session.event")
+                        .to_string();
+                    if event.session_id == current_id {
+                        self.sdk.stats.events += 1;
+                    }
+                    let tools = count_tool_calls(&event.event);
+                    self.sdk.stats.tool_calls += tools;
+                    let detail = describe_event(&event.event, &event_type, tools);
+                    (event_type, detail)
+                } else {
+                    (method, String::new())
+                }
+            }
+            "subagent.started" => {
+                if let Some(Ok(started)) = notification.subagent_started() {
+                    self.sdk
+                        .stats
+                        .active_subagents
+                        .insert(started.child_session_id.clone());
+                    (method, started.child_session_id)
+                } else {
+                    (method, String::new())
+                }
+            }
+            "subagent.finished" => {
+                if let Some(Ok(finished)) = notification.subagent_finished() {
+                    self.sdk
+                        .stats
+                        .active_subagents
+                        .remove(&finished.child_session_id);
+                    (
+                        method,
+                        format!("{} · {}", finished.provider, finished.status),
+                    )
+                } else {
+                    (method, String::new())
+                }
+            }
+            _ => (method, String::new()),
+        };
+
+        if self.sdk.activity.len() >= ACTIVITY_LIMIT {
+            self.sdk.activity.remove(0);
+        }
+        self.sdk.activity.push(ActivityRow { kind, detail });
+    }
+
+    fn current_status(&self, palette: &Palette) -> (String, Color32) {
+        match self.target {
+            Target::SdkSession => {
+                let (text, color) = sdk_process_state(self.sdk.status, palette);
+                (format!("sdk runtime · {text}"), color)
+            }
+            Target::WebHarness => {
+                let (text, color) = web_phase_state(self.web.phase, palette);
+                (format!("web harness · {text}"), color)
+            }
         }
     }
 
@@ -458,42 +760,34 @@ impl App {
         self.drain_events();
         self.refresh_status();
 
-        let status = self.status;
-        let pid = self.pid;
-        let version = self.version.as_deref();
-        let busy = self.busy;
-        let running = self.is_running();
-        let notice = self.notice.clone();
         let palette = palette(ui.ctx());
-        let (status_text, status_color) = status_line(status, pid, version, &palette);
-        let status_bar = move |ui: &mut Ui| {
-            ui.label(RichText::new(&status_text).color(status_color));
-        };
+        let (status_text, status_color) = self.current_status(&palette);
+        let notice = self.notice.clone();
+        let switch_enabled = !self.any_active();
+        let busy = self.sdk.busy || self.web.busy;
+
         let view: View<'_, Pane> = View {
             badges: None,
-            status: Some(&status_bar),
+            status: Some(&|ui: &mut Ui| {
+                ui.label(RichText::new(&status_text).color(status_color));
+            }),
             header_tools: None,
             busy,
             notice,
         };
 
-        let output: FrameOutput<Pane, Action> = {
-            let mut page = PageState {
-                runtime_path: &mut self.runtime_path,
-                working_dir: &mut self.working_dir,
-                dsh_home: &self.dsh_home,
-                prompt: &mut self.prompt,
-                response: &self.response,
-                logs: &self.logs,
-                status,
-                pid,
-                version,
-                busy,
-                running,
-            };
-            self.chrome
-                .show(ui, &view, &mut |ui, pane| page.show(ui, pane))
+        let target = &mut self.target;
+        let sdk = &mut self.sdk;
+        let web = &mut self.web;
+        let mut page = PageState {
+            target,
+            sdk,
+            web,
+            switch_enabled,
         };
+        let output: FrameOutput<Pane, Action> = self
+            .chrome
+            .show(ui, &view, &mut |ui, pane| page.show(ui, pane));
 
         for event in output.events {
             if let ShellEvent::DismissNotice = event {
@@ -504,6 +798,9 @@ impl App {
             self.handle(action);
         }
 
+        self.show_log_modal(ui.ctx());
+        self.show_setup_modal(ui.ctx());
+
         let current_prefs = self.chrome.prefs();
         if current_prefs != *self.prefs.value() {
             self.prefs.set(current_prefs);
@@ -512,14 +809,220 @@ impl App {
             }
         }
 
-        let interval = if self.busy {
+        let active =
+            self.sdk.busy || self.web.busy || self.sdk.is_running() || self.web.phase.is_active();
+        let interval = if self.sdk.busy || self.web.busy {
             Duration::from_millis(100)
-        } else if running {
+        } else if active {
             Duration::from_millis(250)
         } else {
             Duration::from_millis(500)
         };
         ui.ctx().request_repaint_after(interval);
+    }
+
+    fn show_log_modal(&mut self, ctx: &egui::Context) {
+        if !self.log_open {
+            return;
+        }
+        let palette = palette(ctx);
+        let target = self.target;
+        let title = format!("Log — {}", target.label());
+        let mut open = self.log_open;
+        let mut close = false;
+        {
+            let logs = match target {
+                Target::WebHarness => &mut self.web.logs,
+                Target::SdkSession => &mut self.sdk.logs,
+            };
+            egui::Window::new(title)
+                .open(&mut open)
+                .default_width(760.0)
+                .default_height(440.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Clear").clicked() {
+                            logs.clear();
+                        }
+                        ui.label(
+                            RichText::new(format!("{} lines", logs.len()))
+                                .small()
+                                .color(palette.text_3),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Close").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ScrollArea::vertical()
+                        .id_salt("vn-code-log-scroll")
+                        .stick_to_bottom(true)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if logs.is_empty() {
+                                ui.label(
+                                    RichText::new("No runtime output yet.").color(palette.text_3),
+                                );
+                            }
+                            for line in logs.iter() {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(line).monospace().color(palette.text_2),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        });
+                });
+        }
+        self.log_open = open && !close;
+    }
+
+    fn show_setup_modal(&mut self, ctx: &egui::Context) {
+        if !self.setup_open {
+            return;
+        }
+        let palette = palette(ctx);
+        let target = self.target;
+        let title = format!("Setup — {}", target.label());
+        let dsh_home = self.dsh_home.clone();
+        let mut open = self.setup_open;
+        let mut close = false;
+        {
+            let sdk = &mut self.sdk;
+            let web = &mut self.web;
+            egui::Window::new(title)
+                .open(&mut open)
+                .default_width(560.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    match target {
+                    Target::SdkSession => {
+                        let locked = sdk.busy || sdk.is_running();
+                        ui.label(RichText::new("SDK runtime").strong().color(palette.text));
+                        ui.label(
+                            RichText::new(
+                                "The app owns this runtime and its DSH home. On Windows the \
+                                 executable must be a direct .exe, not an npm shim.",
+                            )
+                            .small()
+                            .color(palette.text_3),
+                        );
+                        ui.add_space(8.0);
+                        ui.add_enabled_ui(!locked, |ui| {
+                            ui.label(
+                                RichText::new("Runtime executable").color(palette.text_2),
+                            );
+                            ui.add(
+                                TextEdit::singleline(&mut sdk.runtime_path)
+                                    .hint_text("empty: use DSH_RUNTIME_BIN (direct .exe)")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.label(
+                                RichText::new("Runtime working directory")
+                                    .color(palette.text_2),
+                            );
+                            ui.add(
+                                TextEdit::singleline(&mut sdk.working_dir)
+                                    .hint_text("empty: use the process working directory")
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(format!("Harness home: {}", dsh_home.display()))
+                                .small()
+                                .color(palette.text_3),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Run stops the owned runtime. Session controls never send a prompt.",
+                            )
+                            .small()
+                            .color(palette.text_4),
+                        );
+                    }
+                    Target::WebHarness => {
+                        let web_locked = web.busy || web.phase.is_active();
+                        ui.label(RichText::new("Web harness").strong().color(palette.text));
+                        ui.label(
+                            RichText::new(
+                                "The app starts the repository's run-web worker, the same \
+                                 launcher as run_web.bat. It keeps the pinned DSH version, the \
+                                 pack home, npx/Node handling, and the Chrome handoff.",
+                            )
+                            .small()
+                            .color(palette.text_3),
+                        );
+                        ui.add_space(8.0);
+                        ui.add_enabled_ui(!web_locked, |ui| {
+                            ui.label(RichText::new("Port").color(palette.text_2));
+                            ui.add(
+                                TextEdit::singleline(&mut web.port)
+                                    .hint_text("empty or 0: run-web default")
+                                    .desired_width(180.0),
+                            );
+                            ui.label(
+                                RichText::new("Passed to run-web as -Port when set.")
+                                    .small()
+                                    .color(palette.text_4),
+                            );
+                        });
+                        ui.add_space(8.0);
+                        let rows = [
+                            ("DSH pin", web.version.clone().unwrap_or_else(|| "—".into())),
+                            (
+                                "Harness home",
+                                web.home
+                                    .clone()
+                                    .unwrap_or_else(|| "run-web default".into()),
+                            ),
+                            ("Repository", web.repo.clone().unwrap_or_else(|| "—".into())),
+                            (
+                                "Launcher",
+                                web.launcher.clone().unwrap_or_else(|| "—".into()),
+                            ),
+                            (
+                                "Address",
+                                web.address
+                                    .clone()
+                                    .unwrap_or_else(|| "waiting for run-web".into()),
+                            ),
+                        ];
+                        for (label, value) in rows {
+                            ui.label(
+                                RichText::new(label.to_uppercase())
+                                    .size(9.0)
+                                    .color(palette.text_4),
+                            );
+                            ui.add(
+                                Label::new(
+                                    RichText::new(value).monospace().color(palette.text_2),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(4.0);
+                        }
+                        ui.label(
+                            RichText::new(
+                                "The launch token is never shown in the app log. Session \
+                                 control for the web profile stays in the browser.",
+                            )
+                            .small()
+                            .color(palette.text_4),
+                        );
+                    }
+                }
+                    ui.add_space(10.0);
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                });
+        }
+        self.setup_open = open && !close;
     }
 }
 
@@ -533,13 +1036,572 @@ impl eframe::App for App {
     }
 }
 
-fn status_line(
-    status: Option<ProcessStatus>,
-    pid: Option<u32>,
-    version: Option<&str>,
-    palette: &Palette,
-) -> (String, Color32) {
-    let (mut state, color) = match status {
+/// The page body. It borrows the two states while the chrome is borrowed
+/// separately by [`App::frame`].
+struct PageState<'a> {
+    target: &'a mut Target,
+    sdk: &'a mut SdkState,
+    web: &'a mut WebState,
+    switch_enabled: bool,
+}
+
+impl PageState<'_> {
+    fn show(&mut self, ui: &mut Ui, _pane: Pane) -> Vec<Action> {
+        self.runtime(ui)
+    }
+
+    fn runtime(&mut self, ui: &mut Ui) -> Vec<Action> {
+        let mut actions = Vec::new();
+        ScrollArea::vertical()
+            .id_salt("vn-code-runtime-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.header(ui, &mut actions);
+                let target = *self.target;
+                match target {
+                    Target::SdkSession => self.sdk_page(ui, &mut actions),
+                    Target::WebHarness => self.web_page(ui, &mut actions),
+                }
+            });
+        actions
+    }
+
+    fn header(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let palette = palette(ui.ctx());
+        let log_count = match *self.target {
+            Target::WebHarness => self.web.logs.len(),
+            Target::SdkSession => self.sdk.logs.len(),
+        };
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Target").small().color(palette.text_4));
+            ui.add_enabled_ui(self.switch_enabled, |ui| {
+                ui.selectable_value(self.target, Target::WebHarness, "Web harness");
+                ui.selectable_value(self.target, Target::SdkSession, "SDK session");
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Setup").clicked() {
+                    actions.push(Action::OpenSetup);
+                }
+                if ui.button(format!("Log {log_count}")).clicked() {
+                    actions.push(Action::OpenLog);
+                }
+            });
+        });
+        ui.add_space(10.0);
+        if !self.switch_enabled {
+            ui.label(
+                RichText::new("Stop the active runtime before switching targets.")
+                    .small()
+                    .color(palette.text_4),
+            );
+            ui.add_space(6.0);
+        }
+    }
+
+    fn sdk_page(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        self.sdk_status_strip(ui, actions);
+        ui.add_space(14.0);
+        self.sdk_session_card(ui, actions);
+    }
+
+    fn web_page(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        self.web_status_strip(ui, actions);
+        ui.add_space(14.0);
+        self.web_card(ui);
+    }
+
+    fn sdk_status_strip(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let palette = palette(ui.ctx());
+        let (state, color) = sdk_process_state(self.sdk.status, &palette);
+        let running = self.sdk.is_running();
+        let can_start = !running && !self.sdk.busy;
+        let can_stop = running || self.sdk.busy;
+        let version = self.sdk.version.clone().unwrap_or_else(|| "—".into());
+        let server = self.sdk.server_name.clone().unwrap_or_else(|| "—".into());
+        let pid = self
+            .sdk
+            .pid
+            .map(|pid| pid.to_string())
+            .unwrap_or_else(|| "—".into());
+        let source = if self.sdk.runtime_path.trim().is_empty() {
+            "DSH_RUNTIME_BIN"
+        } else {
+            "runtime path"
+        };
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").size(12.0).color(color));
+                    ui.label(RichText::new(state).strong().color(palette.text));
+                    ui.label(
+                        RichText::new("Session control only")
+                            .small()
+                            .color(palette.text_3),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                can_stop,
+                                egui::Button::new(RichText::new("Stop").strong()),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::Stop);
+                        }
+                        let start = egui::Button::new(
+                            RichText::new("Start").strong().color(palette.accent_fg),
+                        )
+                        .fill(palette.accent);
+                        if ui.add_enabled(can_start, start).clicked() {
+                            actions.push(Action::Start);
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    meta(ui, "DSH version", &version, &palette);
+                    meta(ui, "DSH server", &server, &palette);
+                    meta(ui, "PID", &pid, &palette);
+                    meta(ui, "Source", source, &palette);
+                });
+            });
+    }
+
+    fn web_status_strip(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let palette = palette(ui.ctx());
+        let (state, color) = web_phase_state(self.web.phase, &palette);
+        let active = self.web.phase.is_active();
+        let can_start = !active && !self.web.busy;
+        let can_stop = active || self.web.busy;
+        let version = self.web.version.clone().unwrap_or_else(|| "—".into());
+        let home = self
+            .web
+            .home
+            .clone()
+            .unwrap_or_else(|| "run-web default".into());
+        let pid = self
+            .web
+            .pid
+            .map(|pid| pid.to_string())
+            .unwrap_or_else(|| "—".into());
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").size(12.0).color(color));
+                    ui.label(RichText::new(state).strong().color(palette.text));
+                    ui.label(
+                        RichText::new("Web profile via run-web")
+                            .small()
+                            .color(palette.text_3),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                can_stop,
+                                egui::Button::new(RichText::new("Stop").strong()),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::Stop);
+                        }
+                        let start = egui::Button::new(
+                            RichText::new("Start").strong().color(palette.accent_fg),
+                        )
+                        .fill(palette.accent);
+                        if ui.add_enabled(can_start, start).clicked() {
+                            actions.push(Action::Start);
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    meta(ui, "DSH pin", &version, &palette);
+                    meta(ui, "Harness home", &home, &palette);
+                    meta(ui, "PID", &pid, &palette);
+                    meta(ui, "Source", "run-web", &palette);
+                });
+            });
+    }
+
+    fn sdk_session_card(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let palette = palette(ui.ctx());
+        let (state, state_bg) = self
+            .sdk
+            .session
+            .as_ref()
+            .map(|session| match session.state.as_str() {
+                "idle" => (session.state.clone(), palette.ok_bg),
+                "running" => (session.state.clone(), palette.warn_bg),
+                other => (other.to_string(), palette.slate_bg),
+            })
+            .unwrap_or_else(|| ("no session".to_string(), palette.slate_bg));
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Session")
+                            .size(15.0)
+                            .strong()
+                            .color(palette.text),
+                    );
+                    pill(ui, &state, palette.text_2, state_bg);
+                    if let Some(session) = &self.sdk.session {
+                        ui.label(
+                            RichText::new(&session.id)
+                                .small()
+                                .monospace()
+                                .color(palette.text_3),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        pill(ui, "prompting off", palette.text_3, palette.surface_2);
+                    });
+                });
+                ui.separator();
+                ui.columns(2, |columns| {
+                    self.sdk_control_pane(&mut columns[0], actions);
+                    self.sdk_details_pane(&mut columns[1]);
+                });
+            });
+    }
+
+    fn sdk_control_pane(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let palette = palette(ui.ctx());
+        let running = self.sdk.is_running();
+        let busy = self.sdk.busy;
+        let can_control = running && !busy;
+        let has_session = self.sdk.session.is_some();
+        let can_resume = can_control && !self.sdk.session_id_field.trim().is_empty();
+        let can_set = can_control && has_session && !self.sdk.cwd_field.trim().is_empty();
+
+        ui.label(
+            RichText::new("SESSION CONTROL")
+                .size(10.0)
+                .color(palette.text_4),
+        );
+        ui.add_space(6.0);
+        ui.label(RichText::new("Session id").color(palette.text_2));
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 92.0).max(120.0);
+            ui.add_enabled(
+                !busy,
+                TextEdit::singleline(&mut self.sdk.session_id_field)
+                    .hint_text("session-…")
+                    .desired_width(width),
+            );
+            if ui
+                .add_enabled(can_resume, egui::Button::new("Resume"))
+                .clicked()
+            {
+                actions.push(Action::Resume);
+            }
+        });
+        ui.label(
+            RichText::new("Loads an existing session without sending input.")
+                .small()
+                .color(palette.text_4),
+        );
+        ui.add_space(10.0);
+        ui.label(RichText::new("Working directory").color(palette.text_2));
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 70.0).max(120.0);
+            ui.add_enabled(
+                !busy,
+                TextEdit::singleline(&mut self.sdk.cwd_field)
+                    .hint_text("session working directory")
+                    .desired_width(width),
+            );
+            if ui.add_enabled(can_set, egui::Button::new("Set")).clicked() {
+                actions.push(Action::SetWorkingDirectory);
+            }
+        });
+        ui.label(
+            RichText::new("Applies to this session; it does not start a turn.")
+                .small()
+                .color(palette.text_4),
+        );
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            let new_button = egui::Button::new(
+                RichText::new("New session")
+                    .strong()
+                    .color(palette.accent_fg),
+            )
+            .fill(palette.accent);
+            if ui.add_enabled(can_control, new_button).clicked() {
+                actions.push(Action::NewSession);
+            }
+            if ui
+                .add_enabled(
+                    can_control && has_session,
+                    egui::Button::new("Wait for idle"),
+                )
+                .clicked()
+            {
+                actions.push(Action::WaitIdle);
+            }
+        });
+        if !running {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("Start the runtime to resume or create a session.")
+                    .small()
+                    .color(palette.text_3),
+            );
+        }
+        ui.add_space(12.0);
+        ui.separator();
+        ui.label(
+            RichText::new("Prompting is disabled. Session control and live observation only.")
+                .small()
+                .color(palette.text_4),
+        );
+    }
+
+    fn sdk_details_pane(&self, ui: &mut Ui) {
+        let palette = palette(ui.ctx());
+        let session = self.sdk.session.as_ref();
+        let state = session
+            .map(|s| s.state.clone())
+            .unwrap_or_else(|| "—".into());
+        let (state_color, _) = sdk_state_color(&state, &palette);
+        ui.label(
+            RichText::new("SESSION DETAILS")
+                .size(10.0)
+                .color(palette.text_4),
+        );
+        ui.add_space(6.0);
+        egui::Grid::new("sdk-details")
+            .num_columns(4)
+            .spacing([14.0, 8.0])
+            .show(ui, |ui| {
+                detail_pair(ui, "State", &state, state_color, &palette);
+                detail_pair(
+                    ui,
+                    "Events",
+                    &self.sdk.stats.events.to_string(),
+                    palette.text_2,
+                    &palette,
+                );
+                ui.end_row();
+                detail_pair(
+                    ui,
+                    "Notifications",
+                    &self.sdk.stats.notifications.to_string(),
+                    palette.text_2,
+                    &palette,
+                );
+                detail_pair(
+                    ui,
+                    "Tool calls",
+                    &self.sdk.stats.tool_calls.to_string(),
+                    palette.text_2,
+                    &palette,
+                );
+                ui.end_row();
+                detail_pair(
+                    ui,
+                    "Subagents",
+                    &self.sdk.stats.active_subagents.len().to_string(),
+                    palette.text_2,
+                    &palette,
+                );
+                detail_pair(
+                    ui,
+                    "Last event",
+                    if self.sdk.stats.last_method.is_empty() {
+                        "—"
+                    } else {
+                        self.sdk.stats.last_method.as_str()
+                    },
+                    palette.text_2,
+                    &palette,
+                );
+                ui.end_row();
+            });
+        ui.add_space(10.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Activity").strong().color(palette.text_2));
+            ui.label(RichText::new("● live view").small().color(palette.ok));
+        });
+        ui.add_space(4.0);
+        ScrollArea::vertical()
+            .id_salt("sdk-activity")
+            .max_height(230.0)
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.sdk.activity.is_empty() {
+                    ui.label(
+                        RichText::new("Create or resume a session to see live activity.")
+                            .small()
+                            .color(palette.text_3),
+                    );
+                }
+                for row in &self.sdk.activity {
+                    let color = activity_color(&row.kind, &palette);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("●").size(8.0).color(color));
+                        ui.label(
+                            RichText::new(&row.kind)
+                                .monospace()
+                                .size(10.0)
+                                .color(palette.text_2),
+                        );
+                        ui.label(RichText::new(&row.detail).size(10.0).color(palette.text_3));
+                    });
+                }
+            });
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(
+                "Live notifications arrive from the session-tree subscription. \
+                 Resumed history is not replayed by the current SDK protocol.",
+            )
+            .small()
+            .color(palette.text_4),
+        );
+    }
+
+    fn web_card(&mut self, ui: &mut Ui) {
+        let palette = palette(ui.ctx());
+        let active = self.web.phase.is_active();
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Web harness")
+                            .size(15.0)
+                            .strong()
+                            .color(palette.text),
+                    );
+                    pill(ui, "run-web", palette.text_2, palette.surface_2);
+                    pill(ui, "Chrome handoff", palette.text_2, palette.surface_2);
+                });
+                ui.separator();
+                ui.label(
+                    RichText::new(match self.web.phase {
+                        WebPhase::Stopped => {
+                            "Start the web harness to launch the same run-web worker as \
+                             run_web.bat: pinned DSH, pack home, npx and Chrome handoff."
+                        }
+                        WebPhase::Starting => {
+                            "run-web is starting the pinned DSH web harness. Chrome opens when \
+                             the first \"dsh web:\" line arrives."
+                        }
+                        WebPhase::Running => {
+                            "The web harness is running. run-web opened the loopback URL in \
+                             Chrome; session work stays in the browser."
+                        }
+                        WebPhase::Exited { .. } => {
+                            "The web harness exited. Check the log; Start launches it again."
+                        }
+                    })
+                    .color(palette.text_2),
+                );
+                ui.add_space(10.0);
+                let rows = [
+                    (
+                        "DSH pin",
+                        self.web.version.clone().unwrap_or_else(|| "—".into()),
+                    ),
+                    (
+                        "Harness home",
+                        self.web
+                            .home
+                            .clone()
+                            .unwrap_or_else(|| "run-web default".into()),
+                    ),
+                    (
+                        "Address",
+                        self.web
+                            .address
+                            .clone()
+                            .unwrap_or_else(|| "waiting for run-web".into()),
+                    ),
+                    (
+                        "Launcher",
+                        self.web
+                            .launcher
+                            .clone()
+                            .unwrap_or_else(|| "scripts/run-web".into()),
+                    ),
+                    (
+                        "Port",
+                        if self.web.port.trim().is_empty() {
+                            "run-web default".to_string()
+                        } else {
+                            self.web.port.trim().to_string()
+                        },
+                    ),
+                ];
+                egui::Grid::new("web-details")
+                    .num_columns(2)
+                    .spacing([20.0, 8.0])
+                    .show(ui, |ui| {
+                        for (label, value) in rows {
+                            ui.label(
+                                RichText::new(label.to_uppercase())
+                                    .size(9.0)
+                                    .color(palette.text_4),
+                            );
+                            ui.add(
+                                Label::new(RichText::new(value).monospace().color(palette.text_2))
+                                    .wrap(),
+                            );
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(10.0);
+                ui.separator();
+                ui.label(
+                    RichText::new(
+                        "The app supervises the existing run-web worker; it does not \
+                         reimplement its home selection or version pin. The launch token is \
+                         omitted from the app log.",
+                    )
+                    .small()
+                    .color(palette.text_4),
+                );
+                if !active && matches!(self.web.phase, WebPhase::Stopped) {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "Skill and plugin inventory is deferred: the current SDK runtime \
+                             protocol does not expose it.",
+                        )
+                        .small()
+                        .color(palette.text_4),
+                    );
+                }
+            });
+    }
+}
+
+fn sdk_process_state(status: Option<ProcessStatus>, palette: &Palette) -> (String, Color32) {
+    match status {
         None => ("not started".to_string(), palette.text_3),
         Some(ProcessStatus::Running) => ("running".to_string(), palette.ok),
         Some(ProcessStatus::Exited(exit)) => {
@@ -548,20 +1610,131 @@ fn status_line(
             } else {
                 palette.danger
             };
-            (format!("exited ({})", code_text(exit)), color)
+            (format!("exited ({})", code_text(exit.code)), color)
         }
-    };
-    if let Some(pid) = pid {
-        state.push_str(&format!(" · pid {pid}"));
     }
-    if let Some(version) = version {
-        state.push_str(&format!(" · dsh {version}"));
-    }
-    (state, color)
 }
 
-fn code_text(exit: ProcessExit) -> String {
-    match exit.code {
+fn web_phase_state(phase: WebPhase, palette: &Palette) -> (String, Color32) {
+    match phase {
+        WebPhase::Stopped => ("not started".to_string(), palette.text_3),
+        WebPhase::Starting => ("starting".to_string(), palette.warn),
+        WebPhase::Running => ("running".to_string(), palette.ok),
+        WebPhase::Exited { success, code } => (
+            format!("exited ({})", code_text(code)),
+            if success { palette.ok } else { palette.danger },
+        ),
+    }
+}
+
+fn sdk_state_color(state: &str, palette: &Palette) -> (Color32, Color32) {
+    match state {
+        "idle" => (palette.ok, palette.ok_bg),
+        "running" => (palette.warn, palette.warn_bg),
+        _ => (palette.text_2, palette.slate_bg),
+    }
+}
+
+fn activity_color(kind: &str, palette: &Palette) -> Color32 {
+    if kind == "session.status" {
+        palette.ok
+    } else if kind.starts_with("subagent.") {
+        palette.warn
+    } else if kind == "turn/end" {
+        palette.slate
+    } else if kind.contains("tool") {
+        palette.tool
+    } else {
+        palette.accent
+    }
+}
+
+fn meta(ui: &mut Ui, label: &str, value: &str, palette: &Palette) {
+    ui.vertical(|ui| {
+        ui.label(
+            RichText::new(label.to_uppercase())
+                .size(9.0)
+                .color(palette.text_4),
+        );
+        ui.label(
+            RichText::new(value)
+                .size(11.0)
+                .monospace()
+                .color(palette.text_2),
+        );
+    });
+    ui.add_space(16.0);
+}
+
+fn detail_pair(ui: &mut Ui, label: &str, value: &str, color: Color32, palette: &Palette) {
+    ui.label(
+        RichText::new(label.to_uppercase())
+            .size(9.0)
+            .color(palette.text_4),
+    );
+    ui.add(Label::new(RichText::new(value).monospace().color(color)).truncate());
+}
+
+fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) {
+    Frame::new()
+        .fill(bg)
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(10.0).color(fg));
+        });
+}
+
+fn count_tool_calls(value: &Value) -> u64 {
+    match value {
+        Value::Object(map) => {
+            let mut count = if map.get("type").and_then(Value::as_str) == Some("tool-call") {
+                1
+            } else {
+                0
+            };
+            for child in map.values() {
+                count += count_tool_calls(child);
+            }
+            count
+        }
+        Value::Array(items) => items.iter().map(count_tool_calls).sum(),
+        _ => 0,
+    }
+}
+
+fn describe_event(event: &Value, kind: &str, tools: u64) -> String {
+    match kind {
+        "assistant/message" => {
+            let blocks = event
+                .pointer("/data/message/content")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if tools > 0 {
+                let tool_label = if tools == 1 {
+                    "tool call"
+                } else {
+                    "tool calls"
+                };
+                format!("{blocks} content blocks · {tools} {tool_label}")
+            } else {
+                format!("{blocks} content blocks")
+            }
+        }
+        "turn/end" => event
+            .pointer("/data/reason/kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        "agent/inbox/spliced" => "receipt accepted".to_string(),
+        "tool/result" => "tool result".to_string(),
+        "developer/message" => "developer message".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn code_text(code: Option<i32>) -> String {
+    match code {
         Some(code) => format!("code {code}"),
         None => "no exit code".to_string(),
     }
@@ -570,7 +1743,42 @@ fn code_text(exit: ProcessExit) -> String {
 fn exit_line(exit: ProcessExit) -> String {
     format!(
         "runtime exited: {}, {}",
-        code_text(exit),
+        code_text(exit.code),
         if exit.success { "success" } else { "not clean" }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn nested_tool_call_blocks_are_counted() {
+        let event = json!({
+            "type": "assistant/message",
+            "data": {"message": {"content": [
+                {"type": "text", "text": "checking"},
+                {"type": "tool-call", "name": "read"},
+            ]}}
+        });
+        assert_eq!(count_tool_calls(&event), 1);
+        assert_eq!(
+            describe_event(&event, "assistant/message", 1),
+            "2 content blocks · 1 tool call"
+        );
+    }
+
+    #[test]
+    fn turn_end_detail_uses_the_reason_kind() {
+        let event = json!({
+            "type": "turn/end",
+            "data": {"reason": {"kind": "completed"}}
+        });
+        assert_eq!(describe_event(&event, "turn/end", 0), "completed");
+        assert_eq!(
+            describe_event(&event, "agent/inbox/spliced", 0),
+            "receipt accepted"
+        );
+    }
 }

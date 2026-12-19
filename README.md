@@ -53,20 +53,25 @@ written to a file - both rules are in [SECURITY.md](SECURITY.md).
 ## Native companion (optional)
 
 [`native/`](native/README.md) contains `vn-code`, a pure-safe Rust desktop app built with
-[vn-core](https://github.com/vecnode/vn-core) and the fork's
-[dsh-rust-sdk](https://github.com/vecnode/dsh-rust-sdk) lifecycle branch. It starts and
-owns a headless `dsh --profile sdk` child, shows its PID, status, server version and
-stderr, sends prompts, and force-closes it. The Rust supervisor thread is separate from
-the egui frame thread, so no SDK call blocks the window.
+[vn-core](https://github.com/vecnode/vn-core) and
+[dsh-rust-sdk](https://github.com/vecnode/dsh-rust-sdk). It has two targets: a **Web
+harness** mode that starts/stops the same `scripts/run-web` worker as `run_web.bat`, and
+an **SDK session** mode that owns a headless `dsh --profile sdk` child for non-prompt
+session control (Resume, New session, working directory, Wait for idle) and live
+observation. Logs and Setup are modals; prompting is disabled. The supervisor threads are
+separate from the egui frame thread, so no SDK call or launcher wait blocks the window.
 
 ```sh
 cargo run --manifest-path native/Cargo.toml
 ```
 
-It needs Rust 1.95 or newer and a directly executable DSH runtime (a `.exe` on Windows;
+It needs Rust 1.95 or newer. The web target uses the checkout's run-web worker (so
+`.dsh-version.json` and `scripts/run-web` must be present, with Node/npx as run_web
+requires); the SDK target needs a directly executable DSH runtime (a `.exe` on Windows;
 npm's `.cmd`/`.ps1` shim is rejected by the SDK). The app keeps its own data folder and
-harness home. It cannot attach to a DSH web process that is already running yet; that is
-future work in the SDK's [architecture](https://github.com/vecnode/dsh-rust-sdk/blob/feat/process-lifecycle/ARCHITECTURE.md).
+harness home for the SDK target, and uses run_web's home for the web target. It cannot
+attach to a DSH web process that is already running yet; skills/plugins inventory and
+session history also wait on upstream protocol APIs.
 
 ## Plugins
 
