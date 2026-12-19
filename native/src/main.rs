@@ -13,6 +13,7 @@
 
 mod app;
 mod look;
+mod web_worker;
 mod worker;
 
 use app::App;

@@ -9,24 +9,32 @@ it. The root `AGENTS.md` still owns the plugin pack; this file owns this crate.
 
 - **Safe Rust only.** `unsafe` is forbidden. The crate lints deny `unwrap`,
   `expect`, and `panic` outside tests.
-- **Never run the SDK on the frame thread.** `worker.rs` owns the runtime and its
-  Tokio runtime. The egui thread only sends `Command`s and polls `Event`s.
-  Dropping the window must send `Shutdown` and join the supervisor, so the owned
-  runtime is force-closed before the process exits.
+- **Never run an SDK call or launcher wait on the frame thread.** `worker.rs` owns
+  the SDK runtime and its Tokio runtime; `web_worker.rs` owns the web launcher
+  process tree. The egui thread only sends `Command`s and polls `Event`s.
+  Dropping the window must send `Shutdown` and join both supervisors, so the
+  owned runtime/launcher tree is force-closed before the process exits.
 - **The worker boundary is the contract.** Do not add a direct
   `DeepSeekHarness`/`HarnessClient` call, an `.await`, or a blocking channel receive
   to `app.rs`.
 - **Pin the dependencies.** `vn-core` is tag `v0.5.8`; `deepseek-harness-sdk` is
   pinned by `rev` in `Cargo.toml`. Update the rev and `Cargo.lock` deliberately.
-- **No shell launching.** The SDK rejects npm `.cmd`/`.ps1` shims. Do not add a
-  shell wrapper to work around it; require a directly executable runtime.
+- **No ad-hoc shell wrappers.** The SDK target must use a directly executable
+  runtime; npm `.cmd`/`.ps1` shims are rejected by the SDK. The one controlled
+  exception is the web target: it calls the repository's existing
+  `scripts/run-web` worker so the pinned version, pack home, npx/Node handling and
+  Chrome handoff have one source of truth. Do not call npx, Node, PowerShell or a
+  shell directly anywhere else in the app.
+- **Never surface the web launch token.** `web_worker.rs` strips token values
+  before emitting log lines and exposes only the loopback origin. Keep the
+  redaction and never write launcher output to disk.
 - **Keep the plugin pack untouched.** No native code enters `packages/`,
   `scripts/`, the profile loader, or the release zip.
-- **One runtime, one turn.** Stop is a process-level forced close because the SDK
-  protocol has no per-turn cancel RPC. Do not present it as turn cancellation.
+- **One target at a time, no prompts.** The target switch stays disabled while a
+  runtime is active. Stop is a process-level forced close because there is no
+  per-turn cancel RPC. Do not present it as turn cancellation.
 - **Do not add attach-to-a-running-DSH code here.** That is future SDK work and
-  needs a separate application-API adapter; see `dsh-rust-sdk`'s
-  `ARCHITECTURE.md`.
+  needs a separate application-API adapter; see `dsh-rust-sdk`'s architecture.
 
 ## Build and check
 
