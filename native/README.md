@@ -33,14 +33,19 @@ consumer for people who want a native control surface.
   `$DSH_HOME/skills`. A skill folder that vn-code did not create is left alone.
   A live link is what makes code edits, bundled skills and plugin rows load on
   the next boot.
-- **Logs and Setup:** both are modals opened from the page header. The Log
-  button shows a bounded, read-only terminal-style text surface (drag or Ctrl+A
-  to select, Ctrl+C to copy) with a Copy all button. Setup holds the web port or
-  shows the harness's pin, home, repository, DSH runtime and address.
+- **Logs and Setup:** both are modals opened from the page header. They open centred,
+  then can be dragged by the title bar and resized from the lower-right grip; the body
+  scrolls instead of growing past the window. The Log button shows a bounded, read-only
+  terminal-style text surface (drag or Ctrl+A to select, Ctrl+C to copy) with a Copy all
+  button. Setup holds the web port or shows the harness's pin, home, repository, DSH
+  runtime and address.
 - **Comms:** a read-only modal for the running session. When the harness is
   active it attaches through the SDK's optional web-attach adapter, lists the
   session for this checkout, follows `session/follow` in real time, and renders
-  the user and assistant text including the streaming assistant text. When the
+  the user and assistant text including the streaming assistant text. Messages
+  appear as one-line collapsed rows with a short preview and open on click, so a
+  long session reads as a list with a scroll bar instead of flooding the dialog.
+  The modal can be moved, resized and scrolled like Log and Setup. When the
   harness is not running (or attach is unavailable) it falls back to reading the
   newest web session log for this checkout (`sessions/.../session.vN.jsonl.zstd`)
   on a worker thread. It never sends a prompt or mutates the session; reasoning
@@ -130,8 +135,10 @@ and `panic` outside tests.
 
 ## Dependencies
 
-- `vn-core`, `vn-platform`, `vn-shell`, `vn-ui` pinned to the modal title-bar commit
-  from [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`.
+- `vn-core`, `vn-platform`, `vn-shell`, `vn-ui` pinned to the modal title-bar,
+  draggable and resizable modal commit from
+  [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on `main`, just after tag
+  `v0.5.8`.
 - `deepseek-harness-sdk` with its `attach` feature, pinned to
   [dsh-rust-sdk#41](https://github.com/42ch-dev/dsh-rust-sdk/pull/41) until that
   adapter is released.

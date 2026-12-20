@@ -824,13 +824,10 @@ impl App {
             "No web session messages yet. Open a chat in the browser, then refresh."
         };
         let footer = if live_active {
-            "Live from the web harness over the SDK attach adapter: user and assistant text, \
-             including the streaming assistant text. Reasoning and tool calls are present in \
-             the raw attach frames but are not rendered here."
+            "Live over the SDK attach adapter: user and assistant text, including streaming. \
+             Reasoning and tool calls are not rendered."
         } else {
-            "Read from the web session log. This shows committed user and assistant text; \
-             streaming frames, reasoning, tool calls and the browser's live view are not \
-             included."
+            "Read from the web session log: committed user and assistant text only."
         };
         let mut refresh = false;
         let shown = modal::show_with(
@@ -853,7 +850,10 @@ impl App {
                     if loading {
                         ui.spinner();
                     }
-                    ui.label(RichText::new(session_label).small().color(palette.text_3));
+                    ui.add(
+                        Label::new(RichText::new(session_label).small().color(palette.text_3))
+                            .truncate(),
+                    );
                 });
                 if let Some(error) = &error {
                     ui.label(RichText::new(error).color(palette.danger));
@@ -866,42 +866,59 @@ impl App {
                     );
                 }
                 ui.separator();
+                ui.label(RichText::new(footer).small().color(palette.text_4));
+                ui.add_space(4.0);
+                // One line per message until the person opens it: a long session then
+                // reads as a list instead of printing every answer into the dialog.
                 ScrollArea::vertical()
                     .id_salt("vn-code-comms-scroll")
-                    .stick_to_bottom(true)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if messages.is_empty() && live_text.is_none() {
                             ui.label(RichText::new(empty_text).color(palette.text_3));
                             return;
                         }
-                        for message in messages {
-                            let (who, color) = match message.role {
-                                CommsRole::User => ("YOU", palette.accent),
-                                CommsRole::Assistant => ("AI", palette.ok),
+                        for (index, message) in messages.iter().enumerate() {
+                            let color = match message.role {
+                                CommsRole::User => palette.accent,
+                                CommsRole::Assistant => palette.ok,
                             };
-                            ui.label(RichText::new(who).size(10.0).strong().color(color));
-                            ui.add(
-                                Label::new(RichText::new(&message.text).color(palette.text_2))
-                                    .wrap(),
-                            );
-                            ui.add_space(8.0);
-                            ui.separator();
+                            let summary = comms_summary(message.role, &message.text, false);
+                            egui::CollapsingHeader::new(
+                                RichText::new(summary).size(12.0).color(color),
+                            )
+                            .id_salt(("vn-code-comms-message", index))
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(&message.text)
+                                            .size(12.0)
+                                            .color(palette.text_2),
+                                    )
+                                    .wrap()
+                                    .selectable(true),
+                                );
+                            });
                         }
                         if let Some(reply) = live_text {
-                            ui.label(
-                                RichText::new("AI · streaming")
-                                    .size(10.0)
-                                    .strong()
-                                    .color(palette.ok),
-                            );
-                            ui.add(Label::new(RichText::new(reply).color(palette.text_2)).wrap());
-                            ui.add_space(8.0);
-                            ui.separator();
+                            let summary = comms_summary(CommsRole::Assistant, reply, true);
+                            egui::CollapsingHeader::new(
+                                RichText::new(summary).size(12.0).color(palette.ok),
+                            )
+                            .id_salt("vn-code-comms-streaming")
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(reply).size(12.0).color(palette.text_2),
+                                    )
+                                    .wrap()
+                                    .selectable(true),
+                                );
+                            });
                         }
                     });
-                ui.add_space(6.0);
-                ui.label(RichText::new(footer).small().color(palette.text_4));
             },
         );
         self.comms.open = !shown.closed;
@@ -1200,6 +1217,61 @@ fn writable(dir: &Path) -> bool {
     }
 }
 
+/// A single-line preview of a message: whitespace collapses and long text is cut with
+/// an ellipsis, so a collapsed row stays one readable line.
+fn comms_preview(text: &str, max_chars: usize) -> String {
+    let mut preview = String::new();
+    let mut count = 0usize;
+    let mut truncated = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if !preview.is_empty() && !preview.ends_with(' ') {
+                preview.push(' ');
+                count += 1;
+            }
+        } else {
+            preview.push(ch);
+            count += 1;
+        }
+        if count >= max_chars {
+            truncated = true;
+            break;
+        }
+    }
+    let mut result = preview.trim().to_string();
+    if truncated {
+        result.push('…');
+    }
+    result
+}
+
+/// The collapsed row for one Comms message: who wrote it, how many lines, and a short
+/// preview. Reading the whole message is one click away.
+fn comms_summary(role: CommsRole, text: &str, streaming: bool) -> String {
+    let who = match role {
+        CommsRole::User => "YOU",
+        CommsRole::Assistant => "AI",
+    };
+    let lines = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        .max(1);
+    let preview = comms_preview(text, 64);
+    let mut summary = format!(
+        "{who} · {lines} {}",
+        if lines == 1 { "line" } else { "lines" }
+    );
+    if streaming {
+        summary.push_str(" · streaming");
+    }
+    if !preview.is_empty() {
+        summary.push_str(" · ");
+        summary.push_str(&preview);
+    }
+    summary
+}
+
 fn web_phase_state(phase: WebPhase, palette: &Palette) -> (String, Color32) {
     match phase {
         WebPhase::Stopped => ("not started".to_string(), palette.text_3),
@@ -1365,5 +1437,18 @@ mod tests {
         );
         assert_eq!(live.messages.len(), 3);
         assert_eq!(live.live, None);
+    }
+
+    #[test]
+    fn comms_messages_collapse_to_one_small_line() {
+        let text = "first line\n\nsecond line with more words";
+        let summary = comms_summary(CommsRole::Assistant, text, false);
+        assert!(summary.starts_with("AI · 2 lines · first line second line"));
+        assert!(!summary.contains('\n'));
+
+        let long = "word ".repeat(100);
+        let collapsed = comms_summary(CommsRole::User, &long, true);
+        assert!(collapsed.contains("streaming"));
+        assert!(collapsed.chars().count() < 120);
     }
 }
