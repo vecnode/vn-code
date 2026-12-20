@@ -4,11 +4,11 @@
 # authenticated /api/dsh-skills/* routes - the catalog, one skill's markdown, and
 # the save - and therefore ships its browser half (dsh.client) with the Loader
 # entry. Its browser half registers ONE occupant of the conversation header's
-# utilities list: a button at order -50, i.e. immediately LEFT of the page-zoom
-# control (which sits at -40, then capture -30, themes -20, Open In -10, lower
-# rendering first), which opens a centered modal over the pack's shared dialog
-# surface (`modals`, from dsh-modal, resolved lazily through ctx.get so a profile
-# without that bundle still loads and says so).
+# utilities list: a button at order -9, immediately right of the shipped
+# session-panel toggle (-10), the leftmost icon; page zoom (-3), capture (-2),
+# themes (-1), download (0) and copy (10) follow. It opens a centered modal over
+# the pack's shared dialog surface (`modals`, from dsh-modal, resolved lazily
+# through ctx.get so a profile without that bundle still loads and says so).
 #
 # Nothing shipped is patched and no core row is disabled. This package READS the
 # host's own skill registry (`ctx.skills`, from @deepseek-ai/dsh-skill, fed by

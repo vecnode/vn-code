@@ -7,8 +7,8 @@
  * 1. THE THEMES CONTROL. One small button, the same size and dress as the
  *    header's other icon buttons, sitting immediately LEFT of the shipped
  *    "Open In..." control (both live in the Session header's
- *    `conversation.session.header.utilities` list; Open In registers at order -10,
- *    this one at -20). Pressing it opens a menu holding the appearances the
+ *    `conversation.session.header.utilities` list, right of the shipped
+ *    session-panel toggle and page-zoom/capture controls). Pressing it opens a menu holding the appearances the
  *    product already offers - Light, Dark, System, exactly the choice Settings >
  *    General > Appearance presents - plus every theme REGISTERED into the shipped
  *    registry (this pack's own **Nord**, **Monokai**, **Hacker** and **Cyber**,
@@ -53,7 +53,7 @@
  *    below.
  *
  * 3. THE SCREENSHOT CONTROL (alpha.10). One more button on the same row, left of
- *    the Themes control (order -30 against its -20), which captures the WHOLE
+ *    the Themes control, which captures the WHOLE
  *    window - the app is a fixed-viewport shell, so its 100% width and 100%
  *    height are exactly what fills the tab - and saves the PNG to the Desktop of
  *    the machine running the app. The capture itself can only happen in this
@@ -73,7 +73,7 @@
  *    section below.
  *
  * 4. THE PAGE-ZOOM CONTROL (alpha.15). The fourth occupant of the same list, one
- *    order step LEFT of the Screenshot control (order -40 against its -30). One
+ *    right of the Screenshot control. One
  *    magnifier button that drops a small menu holding the CURRENT level and two
  *    entries, `Zoom in` and `Zoom out` - the same act as the browser's own
  *    Ctrl+ / Ctrl- (and Ctrl+wheel) PAGE zoom, which is why the control exists:
@@ -244,6 +244,8 @@ window.__ModuleLoader__.load({
      * the seat's whole visible mark, so it must never resolve to `undefined`.
      */
     const DownloadGlyph = glyphOf(['IconDownloadOutlineRegular', 'IconDownloadOutline16'])
+    /** The copy glyph the new header Copy-session control wears. */
+    const CopyGlyph = glyphOf(['IconCopyOutlineRegular', 'IconCopyOutline16'])
     /** The status glyphs the screenshot toast wears (the shipped check / warning pair). */
     const CheckGlyph = glyphOf(['IconCheckOutlineRegular', 'IconCheckOutline16'])
     const WarningGlyph = glyphOf(['IconWarningOutlineRegular', 'IconWarningOutline16'])
@@ -270,8 +272,8 @@ window.__ModuleLoader__.load({
     const HEADER_SLOT = 'conversation.session.header.utilities'
     /** Order of the shipped Open In control in that slot; this one sits to its left. */
     const OPEN_IN_APP_ORDER = -10
-    /** This control's order: below Open In's, so the list renders it first. */
-    const HEADER_ORDER = -20
+    /** This control's order: right of the session-panel toggle at -10. */
+    const HEADER_ORDER = -1
     /** The locale namespace owning every control's copy in this package. */
     const LOCALE_NS = 'themes'
     /**
@@ -297,7 +299,7 @@ window.__ModuleLoader__.load({
      * slot renders lowest order first.
      */
     const SCREENSHOT_ID = 'dsh-themes-screenshot'
-    const SCREENSHOT_ORDER = HEADER_ORDER - 10
+    const SCREENSHOT_ORDER = -2
     /** The host route that writes the PNG to this machine's Desktop. */
     const SCREENSHOT_ROUTE = '/api/dsh-themes/screenshot'
     /** The saved file's name pattern, the same one the Node half falls back to. */
@@ -308,7 +310,13 @@ window.__ModuleLoader__.load({
      * step of the same rule (a list slot renders lowest order first).
      */
     const ZOOM_ID = 'dsh-themes-zoom'
-    const ZOOM_ORDER = SCREENSHOT_ORDER - 10
+    const ZOOM_ORDER = -3
+    /**
+     * The Copy-session-as-Markdown header icon: right of the download seat and
+     * left of the command-bar control, so the two export marks sit together.
+     */
+    const COPY_SESSION_ID = 'dsh-themes-copy-session'
+    const COPY_SESSION_ORDER = 10
     /**
      * The LADDER the control walks, as percentages: Chrome's own zoom steps,
      * so a click lands on the same levels the Ctrl+ / Ctrl- keyboard gesture
@@ -509,6 +517,10 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
       'screenshot.failed': '截图失败',
       'screenshot.unsupported': '当前环境不支持网页截图（需要 HTTPS 或 localhost）',
       'screenshot.cancelled': '截图已取消',
+      'copyMarkdown.title': '\u590d\u5236\u4f1a\u8bdd\u4e3a Markdown',
+      'copyMarkdown.busy': '\u6b63\u5728\u51c6\u5907\u4f1a\u8bdd Markdown',
+      'copyMarkdown.copied': '\u4f1a\u8bdd\u5df2\u590d\u5236\u4e3a Markdown\u3002',
+      'copyMarkdown.failed': '\u65e0\u6cd5\u5c06\u4f1a\u8bdd\u590d\u5236\u4e3a Markdown\u3002',
       'zoom.current': '页面缩放：{percent}%',
       'zoom.level': '当前 {percent}%',
       'zoom.in': '放大',
@@ -544,6 +556,10 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
       'screenshot.failed': 'The screenshot failed',
       'screenshot.unsupported': 'This browser cannot capture the page here (HTTPS or localhost is required)',
       'screenshot.cancelled': 'The screenshot was cancelled',
+      'copyMarkdown.title': 'Copy session as Markdown',
+      'copyMarkdown.busy': 'Preparing the session Markdown',
+      'copyMarkdown.copied': 'Session copied as Markdown.',
+      'copyMarkdown.failed': 'Could not copy the session as Markdown.',
       'zoom.current': 'Page zoom: {percent}%',
       'zoom.level': 'Current {percent}%',
       'zoom.in': 'Zoom in',
@@ -2649,6 +2665,50 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
       return true
     }
 
+    /**
+     * The shipped Session-header menu contributes two export entries: Copy
+     * Session as Markdown and Download session log. Both are replaced here:
+     * Download already has its own header icon, and Copy now does too. The
+     * context-menu registry has no removal API, so the rows are hidden in the
+     * opened menu by their localized label; every language the shipped
+     * package ships is listed, and the attribute is only the bookkeeping mark.
+     */
+    const SESSION_MENU_EXPORT_LABELS = new Set([
+      "复制会话为 Markdown",
+      "下载 Session 日志",
+      "Copy Session as Markdown",
+      "Download session log",
+      "セッションを Markdown としてコピー",
+      "セッションログをダウンロード",
+      "Copiar sesión como Markdown",
+      "Descargar registro de sesión",
+      "Copier la session sous Markdown",
+      "Télécharger le journal de session",
+      "Kopieren Sie die Sitzung als Markdown",
+      "Sitzungsprotokoll herunterladen",
+      "Скопировать сеанс как Markdown",
+      "Скачать журнал сеанса",
+      "Copiar sessão como Markdown",
+      "Baixar registro da sessão",
+    ])
+
+    /** Hide the two shipped Session-menu export rows once the menu paints. */
+    function installSessionMenu() {
+      if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return () => {}
+      const trim = () => {
+        for (const button of document.querySelectorAll('[role="menu"] button[role="menuitem"]')) {
+          const label = String(button.textContent ?? '').replace(/\s+/g, ' ').trim()
+          if (!SESSION_MENU_EXPORT_LABELS.has(label)) continue
+          button.hidden = true
+          button.style.setProperty('display', 'none', 'important')
+        }
+      }
+      const observer = new MutationObserver(trim)
+      observer.observe(document.documentElement ?? document, { childList: true, subtree: true })
+      trim()
+      return () => observer.disconnect()
+    }
+
     // ---------------------------------------------------------------------
     // The right bar's outer resize seam, under a page zoom (alpha.16), and the
     // FULLSCREEN panel's width, under the same zoom (alpha.22).
@@ -3147,6 +3207,99 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
           ),
         ),
         h(ExportDialog, { sessionId: sessionId, t: t, dismiss: dismiss, useSessionLogDownload: useSessionLogDownload }),
+      )
+    }
+
+    /**
+     * The Copy-session-as-Markdown header icon. The shipped three-dot menu
+     * entry was removed on request and this one-click control replaces it,
+     * sitting beside the existing download seat. It reads the shipped
+     * `/api/session.markdown` route and uses a deferred ClipboardItem write
+     * while the preparation is in flight (the shipped controller's own trick),
+     * with `writeClipboard` as the fallback.
+     * @param props - Session id and localized copy.
+     * @returns the icon button and its short clipboard toast.
+     */
+    function CopyMarkdownAction(props) {
+      const { sessionId, t } = props
+      const anchor = React.useRef(null)
+      const sequence = React.useRef(0)
+      const [busy, setBusy] = React.useState(false)
+      const [toast, setToast] = React.useState(null)
+      const run = async () => {
+        if (busy) return
+        setBusy(true)
+        setToast(null)
+        try {
+          const route = 'api/session.markdown?sessionId=' + encodeURIComponent(String(sessionId))
+          const preparation = fetch(route, { credentials: 'same-origin' })
+          const textPromise = preparation.then(async (response) => {
+            if (!response.ok) throw new Error('Session Markdown request failed: HTTP ' + response.status)
+            return response.text()
+          })
+          const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+          if (
+            typeof ClipboardItem === 'function' &&
+            clipboard !== undefined &&
+            clipboard !== null &&
+            typeof clipboard.write === 'function'
+          ) {
+            const data = textPromise.then((text) => new Blob([text], { type: 'text/plain' }))
+            await clipboard.write([new ClipboardItem({ 'text/plain': data })])
+          } else {
+            const text = await textPromise
+            if (typeof primitives.writeClipboard !== 'function') throw new Error('clipboard write is unavailable')
+            const accepted = await primitives.writeClipboard(text)
+            if (!accepted) throw new Error('clipboard write was refused')
+          }
+          sequence.current += 1
+          setToast({ seq: sequence.current, ok: true, text: t('copyMarkdown.copied') })
+        } catch (err) {
+          sequence.current += 1
+          setToast({ seq: sequence.current, ok: false, text: t('copyMarkdown.failed') })
+          // eslint-disable-next-line no-console
+          console.warn('[dsh-themes] copy session as Markdown failed', err && err.message ? err.message : err)
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(
+        React.Fragment,
+        null,
+        h(
+          Tooltip,
+          { label: busy ? t('copyMarkdown.busy') : t('copyMarkdown.title'), side: 'bottom', delayMs: 500 },
+          h(
+            'div',
+            { className: 'dst-slot', ref: anchor },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dst-button',
+                'data-dsh-copy-session-markdown': '',
+                'aria-label': t('copyMarkdown.title'),
+                'aria-busy': busy ? 'true' : 'false',
+                disabled: busy,
+                onClick: () => {
+                  run()
+                },
+              },
+              h(CopyGlyph, { size: 15 }),
+            ),
+          ),
+        ),
+        toast !== null && anchor.current !== null
+          ? h(Toast, {
+              key: toast.seq,
+              text: toast.text,
+              icon: h(toast.ok ? CheckGlyph : WarningGlyph, {}),
+              anchor: anchor.current,
+              onDone: () => {
+                setToast(null)
+              },
+            })
+          : null,
       )
     }
 
@@ -4105,6 +4258,16 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
       // hidden, so nothing here opens the external feedback form.
       installAccountMenu()
 
+      // Hide the Session menu's two export rows: Download already has its own
+      // header icon, and Copy now has the new one-click header icon below.
+      ctx.effect(
+        () => {
+          const dispose = installSessionMenu()
+          return typeof dispose === 'function' ? dispose : () => {}
+        },
+        'dsh-themes: hide the Session-menu export rows',
+      )
+
       try {
         ctx.effect(
           () =>
@@ -4197,6 +4360,24 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
               ),
             ),
           'dsh-themes: session-log download seat',
+        )
+        // The Copy-session-as-Markdown header icon: the replacement for the
+        // removed Session-menu row. It sits just right of the download seat.
+        ctx.effect(
+          () =>
+            ctx.slots.inject(HEADER_SLOT, () =>
+              ctx.slots.register(
+                {
+                  name: HEADER_SLOT,
+                  id: COPY_SESSION_ID,
+                  order: COPY_SESSION_ORDER,
+                  locale: LOCALE_NS,
+                  inject: () => ({}),
+                },
+                CopyMarkdownAction,
+              ),
+            ),
+          'dsh-themes: copy-session-as-Markdown header control',
         )
         ctx.logger?.debug?.(
           '[dsh-themes] header controls registered (' +

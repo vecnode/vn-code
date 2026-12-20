@@ -4,12 +4,10 @@
  * ONE header control and ONE modal.
  *
  * The control registers into `conversation.session.header.utilities` at
- * `order: -50`. That list renders in ASCENDING order, and this pack's own
- * occupants are the page-zoom control at -40, capture at -30, themes at -20 and
- * the session-log download seat (the shipped Open In... id, priority -10), so
- * -50 puts this button immediately LEFT of the zoom control - which is where it
- * was asked to be, and the further-left seat is free because nothing else
- * registers below -40.
+ * `order: -9`. The shipped session-panel toggle at -10 is now the leftmost
+ * header icon; this Skills button sits immediately to its right (whenever the
+ * preferred tools band is not replacing it), then schedule (-5), page zoom
+ * (-3), capture (-2), themes (-1), download (0) and the copy icon (10).
  *
  * The modal is the pack's shared dialog surface (`modals`, from dsh-modal),
  * opened in its RICH form: `content` is a render function that owns the whole
@@ -94,7 +92,7 @@ window.__ModuleLoader__.load({
     /** The header utilities list, and this occupant's seat in it. */
     const HEADER_SLOT = 'conversation.session.header.utilities'
     const HEADER_ID = 'dsh-skills'
-    const HEADER_ORDER = -50
+    const HEADER_ORDER = -9
     /** The pack's shared dialog surface, resolved lazily and never injected. */
     const MODAL_SERVICE = 'modals'
     /**
