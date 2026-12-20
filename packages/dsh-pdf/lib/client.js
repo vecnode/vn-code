@@ -184,9 +184,22 @@ window.__ModuleLoader__.load({
 .dpf-ocrText{margin:0;max-height:320px;overflow:auto;padding:8px 10px;border-radius:6px;background:var(--dsw-alias-bg-l2,#fff);border:.5px solid var(--dsw-alias-border-l3,rgba(127,127,127,.18));font-family:ui-monospace,'Cascadia Code',Consolas,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:#111}
 .dpf-canvas{display:block}
 .dpf-placeholder{display:flex;align-items:center;justify-content:center;color:#9aa0a6;font-size:12px}
-.dpf-textLayer{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;forced-color-adjust:none;transform-origin:0 0;caret-color:transparent;z-index:1}
-.dpf-textLayer span,.dpf-textLayer br{position:absolute;white-space:pre;transform-origin:0 0;color:transparent;cursor:text}
-.dpf-textLayer ::selection{background:rgba(79,140,255,.35)}
+/* pdf.js 6 TextLayer positions its spans from these CSS variables. Without the
+   font-size/scaleX/rotation rules from pdf_viewer.css the transparent selection
+   layer sits at the wrong size and angle, so copied text comes from the wrong
+   place and search marks land off the words. These are the same rules the
+   harness's own pdf.js viewer uses (pdfjs-dist/web/pdf_viewer.css). */
+.dpf-textLayer{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;caret-color:CanvasText;z-index:1;--text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size));--min-font-size-inv:calc(1 / var(--min-font-size))}
+.dpf-textLayer[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+.dpf-textLayer[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+.dpf-textLayer[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+.dpf-textLayer span,.dpf-textLayer br{position:absolute;white-space:pre;transform-origin:0 0;color:transparent;cursor:text;user-select:text}
+.dpf-textLayer>:not(.markedContent),.dpf-textLayer .markedContent span:not(.markedContent){z-index:1;--font-height:0;--scale-x:1;--rotate:0deg;font-size:calc(var(--text-scale-factor) * var(--font-height));transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}
+.dpf-textLayer .markedContent{display:contents}
+.dpf-textLayer ::selection{background:rgba(79,140,255,.35);color:transparent}
+.dpf-textLayer br::selection{background:transparent}
+.dpf-textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
+.dpf-textLayer.selecting .endOfContent{top:0}
 .dpf-textLayer mark{background:rgba(255,196,0,.5);color:transparent;border-radius:2px}
 .dpf-textLayer mark[data-current="true"]{background:rgba(255,120,0,.65)}
 .dpf-state{height:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;color:var(--dsw-alias-label-tertiary,#999);font-size:12.5px;line-height:18px;text-align:center}
@@ -704,7 +717,7 @@ function tabInfoNow(props) {
             /* nothing to release */
           }
         }
-      }, [textContent, scale, rotation, props.pdfjs, props.searchRevision])
+      }, [textContent, scale, rotation, props.pdfjs])
 
       // Register the box so the toolbar can jump to this page.
       useEffect(() => {
@@ -1343,49 +1356,82 @@ function tabInfoNow(props) {
       // because every span already has its absolute position and `white-space:
       // pre`, so wrapping text in a mark moves nothing.
       useEffect(() => {
-        if (typeof document === 'undefined') return
+        if (typeof document === 'undefined') return undefined
         const root = scrollRef.current
-        if (!root) return
-        for (const mark of root.querySelectorAll('mark[data-pdf-hit]')) {
-          const parent = mark.parentNode
-          if (!parent) continue
-          parent.replaceChild(document.createTextNode(mark.textContent ?? ''), mark)
-          parent.normalize()
-        }
-        if (!search || search.hits.length === 0 || search.current < 0) return
-        const hit = search.hits[search.current]
-        const pageBox = root.querySelector('[data-pdf-page="' + hit.page + '"]')
-        const layer = pageBox ? pageBox.querySelector('.dpf-textLayer') : null
-        if (!layer) return
-        const needle = search.query
-        let remaining = 0
-        // Count how many hits precede this one ON THIS PAGE, so the right
-        // occurrence is marked when a page carries several.
-        for (const other of search.hits) {
-          if (other.page === hit.page && other.index < hit.index) remaining += 1
-        }
-        for (const span of layer.querySelectorAll('span')) {
-          const text = span.textContent ?? ''
-          const lower = text.toLowerCase()
-          let index = lower.indexOf(needle.toLowerCase())
-          while (index !== -1) {
-            if (remaining === 0) {
-              const before = text.slice(0, index)
-              const match = text.slice(index, index + needle.length)
-              const after = text.slice(index + needle.length)
-              span.textContent = ''
-              if (before !== '') span.appendChild(document.createTextNode(before))
-              const mark = document.createElement('mark')
-              mark.setAttribute('data-pdf-hit', 'true')
-              mark.setAttribute('data-current', 'true')
-              mark.textContent = match
-              span.appendChild(mark)
-              if (after !== '') span.appendChild(document.createTextNode(after))
-              return
-            }
-            remaining -= 1
-            index = lower.indexOf(needle.toLowerCase(), index + Math.max(1, needle.length))
+        if (!root) return undefined
+        let cancelled = false
+        let frame = 0
+        let tries = 0
+        const clearMarks = () => {
+          for (const mark of root.querySelectorAll('mark[data-pdf-hit]')) {
+            const parent = mark.parentNode
+            if (!parent) continue
+            parent.replaceChild(document.createTextNode(mark.textContent ?? ''), mark)
+            parent.normalize()
           }
+        }
+        const paint = () => {
+          if (cancelled) return
+          clearMarks()
+          if (!search || search.hits.length === 0 || search.current < 0) return
+          const hit = search.hits[search.current]
+          const pageBox = root.querySelector('[data-pdf-page="' + hit.page + '"]')
+          const layer = pageBox ? pageBox.querySelector('.dpf-textLayer') : null
+          // pdf.js builds the text layer asynchronously (and rebuilds it on a
+          // zoom/rotation). The highlight effect can run before its spans
+          // arrive, so wait a few frames for the layer instead of silently
+          // drawing no mark - which is what happened when PageView rebuilt the
+          // layer on the same searchRevision that triggered this effect.
+          const spans = layer ? layer.querySelectorAll('span') : null
+          if (!layer || spans === null || spans.length === 0) {
+            if (tries < 240) {
+              tries += 1
+              frame = requestAnimationFrame(paint)
+            }
+            return
+          }
+          const needle = search.query.toLowerCase()
+          let remaining = 0
+          // Count how many hits precede this one ON THIS PAGE, so the right
+          // occurrence is marked when a page carries several.
+          for (const other of search.hits) {
+            if (other.page === hit.page && other.index < hit.index) remaining += 1
+          }
+          let painted = false
+          for (const span of spans) {
+            const text = span.textContent ?? ''
+            const lower = text.toLowerCase()
+            let index = lower.indexOf(needle)
+            while (index !== -1) {
+              if (remaining === 0) {
+                const before = text.slice(0, index)
+                const match = text.slice(index, index + needle.length)
+                const after = text.slice(index + needle.length)
+                span.textContent = ''
+                if (before !== '') span.appendChild(document.createTextNode(before))
+                const mark = document.createElement('mark')
+                mark.setAttribute('data-pdf-hit', 'true')
+                mark.setAttribute('data-current', 'true')
+                mark.textContent = match
+                span.appendChild(mark)
+                if (after !== '') span.appendChild(document.createTextNode(after))
+                painted = true
+                break
+              }
+              remaining -= 1
+              index = lower.indexOf(needle, index + Math.max(1, needle.length))
+            }
+            if (painted) break
+          }
+          if (!painted && tries < 240) {
+            tries += 1
+            frame = requestAnimationFrame(paint)
+          }
+        }
+        paint()
+        return () => {
+          cancelled = true
+          if (frame) cancelAnimationFrame(frame)
         }
       }, [search, searchRevision, scale])
 
@@ -1402,7 +1448,6 @@ function tabInfoNow(props) {
             // The unit every undrawn page reserves its box from.
             unit,
             registerBox,
-            searchRevision,
             onScan,
           }),
         )
@@ -2065,6 +2110,65 @@ function tabInfoNow(props) {
     }
 
     // ---------------------------------------------------------------------
+    // A bad PDF must not take the rest of the app down with it.
+    // ---------------------------------------------------------------------
+    /**
+     * A local React error boundary for every PDF surface. A render/lifecycle
+     * error in one document used to reach the harness's root-scoped slot
+     * boundary, which retires the whole right-bar entry; here the reader shows
+     * a sentence and a Try again button, and the conversation and the rest of
+     * the bar keep running. Async failures are already caught inside the
+     * document loader and the page renderer - this is the last line for the
+     * unexpected ones.
+     */
+    class PdfBoundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null, attempt: 0 }
+        this.retry = this.retry.bind(this)
+      }
+      static getDerivedStateFromError(error) {
+        return { error }
+      }
+      componentDidCatch(error, info) {
+        try {
+          // eslint-disable-next-line no-console
+          console.error('[dsh-pdf] ' + String(this.props.label || 'view') + ' failed', error, info && info.componentStack)
+        } catch (err) {
+          /* logging must never be the second failure */
+        }
+      }
+      retry() {
+        this.setState((state) => ({ error: null, attempt: state.attempt + 1 }))
+      }
+      render() {
+        if (this.state.error !== null) {
+          const message = this.state.error && this.state.error.message ? String(this.state.error.message) : String(this.state.error)
+          return h(
+            'div',
+            { className: 'dpf-state', 'data-pdf-boundary': 'error' },
+            h('div', { className: 'dpf-stateTitle' }, 'This PDF view stopped'),
+            h('div', { className: 'dpf-stateErr' }, 'The rest of the app is still running. ' + message.slice(0, 500)),
+            h('button', { type: 'button', className: 'dpf-btn', 'data-pdf-action': 'boundary-retry', onClick: this.retry }, 'Try again'),
+          )
+        }
+        return h(React.Fragment, { key: this.state.attempt }, this.props.children)
+      }
+    }
+
+    function guardedPdfView(label, Component) {
+      function PdfGuardedView(props) {
+        return h(PdfBoundary, { label: label }, h(Component, props))
+      }
+      PdfGuardedView.displayName = 'PdfGuardedView(' + label + ')'
+      return PdfGuardedView
+    }
+
+    const SafePdfBody = guardedPdfView('reader', PdfBody)
+    const SafePdfIndexBody = guardedPdfView('index', PdfIndexBody)
+    const SafePdfToolCard = guardedPdfView('tool card', ToolCard)
+
+    // ---------------------------------------------------------------------
     // Plugin entry
     // ---------------------------------------------------------------------
     /** Services activation waits for: the slot registry and the bar's tab registry. */
@@ -2082,7 +2186,7 @@ function tabInfoNow(props) {
         ctx.effect(
           () =>
             ctx.slots.inject(TAB_SLOT, () =>
-              ctx.slots.register({ name: TAB_SLOT, key: TYPE_ID, inject: () => ({}) }, PdfBody),
+              ctx.slots.register({ name: TAB_SLOT, key: TYPE_ID, inject: () => ({}) }, SafePdfBody),
             ),
           'dsh-pdf: pdf tab body',
         )
@@ -2094,7 +2198,7 @@ function tabInfoNow(props) {
         ctx.effect(
           () =>
             ctx.slots.inject(TAB_SLOT, () =>
-              ctx.slots.register({ name: TAB_SLOT, key: INDEX_ID, inject: () => ({}) }, PdfIndexBody),
+              ctx.slots.register({ name: TAB_SLOT, key: INDEX_ID, inject: () => ({}) }, SafePdfIndexBody),
             ),
           'dsh-pdf: index tab body',
         )
@@ -2105,7 +2209,7 @@ function tabInfoNow(props) {
         )
         for (const toolName of TOOL_NAMES) {
           ctx.effect(
-            () => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: toolName }, ToolCard)),
+            () => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: toolName }, SafePdfToolCard)),
             'dsh-pdf: ' + toolName + ' card',
           )
         }

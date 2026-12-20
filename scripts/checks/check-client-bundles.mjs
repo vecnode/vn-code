@@ -4242,6 +4242,46 @@ check(
     pdfCss.includes('--total-scale-factor:1;--scale-round-x:1px;--scale-round-y:1px') &&
     pdfCss.includes('.dpf-textLayer mark{'),
 )
+// pdf.js 6's TextLayer writes its geometry into CSS variables; without the
+// pdf_viewer.css rules that consume them the transparent selection layer has
+// the wrong size and angle, so copied text and search marks point at the wrong
+// words. Pin the whole contract, including the rotated-page transforms.
+check(
+  'the text layer applies pdf.js font size, scaleX and rotation variables',
+  pdfCss.includes('--text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size))') &&
+    pdfCss.includes('--min-font-size-inv:calc(1 / var(--min-font-size))') &&
+    pdfCss.includes('font-size:calc(var(--text-scale-factor) * var(--font-height))') &&
+    pdfCss.includes('transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))') &&
+    pdfCss.includes('.dpf-textLayer .markedContent{display:contents}') &&
+    pdfCss.includes('.dpf-textLayer .endOfContent{') &&
+    ['90', '180', '270'].every((angle) => pdfCss.includes('.dpf-textLayer[data-main-rotation="' + angle + '"]')),
+)
+// A search sets searchRevision; the PageView MUST NOT rebuild the text layer on
+// that signal, because the highlight effect runs in the same commit and would
+// find its spans wiped. The highlight waits for the async spans instead.
+check(
+  'search highlights wait for the async text layer instead of rebuilding it',
+  pdfSource.includes('[search, searchRevision, scale]') &&
+    pdfSource.includes('const spans = layer ? layer.querySelectorAll(\'span\') : null') &&
+    pdfSource.includes('frame = requestAnimationFrame(paint)') &&
+    pdfSource.includes('[textContent, scale, rotation, props.pdfjs]') &&
+    pdfSource.includes('props.searchRevision') === false,
+)
+// A render error in one document must show a sentence and a Try again button,
+// not reach the root-scoped slot boundary and retire the whole right bar.
+check(
+  'the PDF surfaces are wrapped in a local error boundary',
+  pdfSource.includes('class PdfBoundary extends React.Component') &&
+    pdfSource.includes('static getDerivedStateFromError(error)') &&
+    pdfSource.includes("'data-pdf-boundary': 'error'") &&
+    pdfSource.includes('data-pdf-action\': \'boundary-retry\'') &&
+    pdfSource.includes('const SafePdfBody = guardedPdfView(') &&
+    pdfSource.includes('const SafePdfIndexBody = guardedPdfView(') &&
+    pdfSource.includes('const SafePdfToolCard = guardedPdfView(') &&
+    pdfSource.includes('key: TYPE_ID, inject: () => ({}) }, SafePdfBody)') &&
+    pdfSource.includes('key: INDEX_ID, inject: () => ({}) }, SafePdfIndexBody)') &&
+    pdfSource.includes('key: toolName }, SafePdfToolCard)'),
+)
 // The engine is never inlined: the harness reads every client bundle at boot,
 // so pdf.js (1.8 MB) is fetched from this plugin's own routes on first use.
 check('the engine is not inlined', pdfSource.length < 220000 && pdfSource.includes('pdfjsVersion') === false)
