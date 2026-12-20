@@ -53,6 +53,13 @@ pub(crate) enum Event {
     },
     /// DSH printed its loopback address. The token is not included.
     Address { generation: u64, address: String },
+    /// The live launch credential for the in-memory web-attach handoff. It is
+    /// never logged, displayed or written to disk.
+    Attach {
+        generation: u64,
+        address: String,
+        token: String,
+    },
     /// The resolved DSH home.
     Home { generation: u64, home: String },
     /// DSH exited naturally.
@@ -651,7 +658,7 @@ fn npx_cache_roots(paths: &Paths) -> Vec<PathBuf> {
     roots
 }
 
-fn repository_root() -> Option<PathBuf> {
+pub(crate) fn repository_root() -> Option<PathBuf> {
     let mut starts = Vec::new();
     if let Some(value) = std::env::var_os("VNCODE_REPO")
         && !value.to_string_lossy().trim().is_empty()
@@ -688,7 +695,7 @@ fn read_pinned_dsh(root: &Path) -> Option<String> {
 
 /// The harness home the app uses, mirroring `scripts/run-web`: an inherited
 /// DSH_HOME, then the portable `<repo>/.vncode/home`, then `~/.dsh`.
-fn resolve_home(root: &Path, paths: &Paths) -> Option<PathBuf> {
+pub(crate) fn resolve_home(root: &Path, paths: &Paths) -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("DSH_HOME")
         && !value.to_string_lossy().trim().is_empty()
     {
@@ -742,8 +749,18 @@ where
                 if let Some(address) = ready_address(&clean) {
                     let _ = channel.events.send(Event::Address {
                         generation: channel.generation,
-                        address,
+                        address: address.clone(),
                     });
+                    if url.starts_with("http://")
+                        && is_loopback_url(&url)
+                        && let Some(token) = token_from_url(&url)
+                    {
+                        let _ = channel.events.send(Event::Attach {
+                            generation: channel.generation,
+                            address,
+                            token,
+                        });
+                    }
                 }
                 if let Some(opened) = &channel.open_browser {
                     if is_loopback_url(&url) {
@@ -797,6 +814,14 @@ fn ready_url(line: &str) -> Option<String> {
 
 fn ready_address(line: &str) -> Option<String> {
     ready_url(line).map(|url| origin_of(&url))
+}
+
+fn token_from_url(url: &str) -> Option<String> {
+    let (_, query) = url.split_once('?')?;
+    query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name == "token" && !value.is_empty()).then(|| value.to_string())
+    })
 }
 
 fn origin_of(url: &str) -> String {
@@ -963,6 +988,16 @@ mod tests {
             ready_url(line),
             Some("http://127.0.0.1:3080/?token=secret-token".to_string())
         );
+    }
+
+    #[test]
+    fn the_launch_token_is_read_without_its_other_query_fields() {
+        assert_eq!(
+            token_from_url("http://127.0.0.1:3080/?token=secret-token&x=1").as_deref(),
+            Some("secret-token")
+        );
+        assert_eq!(token_from_url("http://127.0.0.1:3080/"), None);
+        assert_eq!(token_from_url("http://127.0.0.1:3080/?token="), None);
     }
 
     #[test]

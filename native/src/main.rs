@@ -12,6 +12,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod comms;
+mod live_comms;
 mod look;
 mod profile;
 mod web_worker;

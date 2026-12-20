@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align, Color32, Frame, Label, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit,
@@ -23,6 +23,11 @@ use vn_ui::labels::Labels;
 use vn_ui::modal;
 use vn_ui::theme::{Palette, palette};
 
+use crate::comms::{
+    Command as CommsCommand, CommsWorker, Event as CommsEvent, Message as CommsMessage,
+    Role as CommsRole,
+};
+use crate::live_comms::{AttachWorker, Command as AttachCommand, Event as AttachEvent};
 use crate::look;
 use crate::web_worker::{Command as WebCommand, Event as WebEvent, WebWorker};
 
@@ -64,6 +69,7 @@ impl vn_shell::screen::Screen for Pane {
 enum Action {
     Start,
     Stop,
+    OpenComms,
     OpenLog,
     OpenSetup,
 }
@@ -96,8 +102,39 @@ struct WebState {
     runtime: Option<String>,
     home: Option<String>,
     address: Option<String>,
+    /// The live launch credential for the in-memory web attach; never shown,
+    /// logged or written to disk.
+    token: Option<String>,
     port: String,
     logs: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct CommsState {
+    open: bool,
+    loading: bool,
+    messages: Vec<CommsMessage>,
+    session_id: Option<String>,
+    error: Option<String>,
+}
+
+impl CommsState {
+    fn reset(&mut self) {
+        self.messages.clear();
+        self.session_id = None;
+        self.error = None;
+    }
+}
+
+/// The live SDK attach view of the running web harness's session.
+#[derive(Debug, Default)]
+struct LiveComms {
+    connected: bool,
+    session_id: Option<String>,
+    messages: Vec<CommsMessage>,
+    /// The web client's process-local assistant text while it is streaming.
+    live: Option<String>,
+    error: Option<String>,
 }
 
 impl Default for WebState {
@@ -112,6 +149,7 @@ impl Default for WebState {
             runtime: None,
             home: None,
             address: None,
+            token: None,
             port: String::new(),
             logs: Vec::new(),
         }
@@ -132,7 +170,12 @@ pub(crate) struct App {
     chrome: Chrome,
     prefs: Prefs,
     web_worker: WebWorker,
+    comms_worker: CommsWorker,
+    attach_worker: AttachWorker,
     web: WebState,
+    comms: CommsState,
+    live_comms: LiveComms,
+    last_comms_refresh: Option<Instant>,
     log_open: bool,
     setup_open: bool,
     notice: Option<Notice>,
@@ -151,13 +194,20 @@ impl App {
         // inherits the Low token, so neither the app nor DSH can write AppData,
         // TEMP or the harness home. Tell the person before the confusing EPERM.
         let low_integrity = paths.read_only || !writable(&npm_cache);
+        let comms_worker = CommsWorker::spawn(paths.clone());
         let web_worker = WebWorker::spawn(paths);
+        let attach_worker = AttachWorker::spawn();
         let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
         Self {
             chrome,
             prefs,
             web_worker,
+            comms_worker,
+            attach_worker,
             web: WebState::default(),
+            comms: CommsState::default(),
+            live_comms: LiveComms::default(),
+            last_comms_refresh: None,
             log_open: false,
             setup_open: false,
             notice: if low_integrity {
@@ -190,6 +240,102 @@ impl App {
                     break;
                 }
             }
+        }
+        loop {
+            match self.comms_worker.events.try_recv() {
+                Ok(event) => self.accept_comms(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.comms.loading = false;
+                    self.comms.error = Some("the Comms reader stopped".to_string());
+                    break;
+                }
+            }
+        }
+        loop {
+            match self.attach_worker.events.try_recv() {
+                Ok(event) => self.accept_attach(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.live_comms.connected = false;
+                    self.live_comms.error = Some("the live attach reader stopped".to_string());
+                    break;
+                }
+            }
+        }
+    }
+
+    fn accept_attach(&mut self, event: AttachEvent) {
+        match event {
+            AttachEvent::Connected { session_id } => {
+                self.live_comms.connected = true;
+                self.live_comms.session_id = Some(session_id);
+                self.live_comms.messages.clear();
+                self.live_comms.live = None;
+                self.live_comms.error = None;
+            }
+            AttachEvent::Frame { frame } => apply_attach_frame(&mut self.live_comms, frame),
+            AttachEvent::Error { message } => {
+                self.live_comms.connected = false;
+                self.live_comms.error = Some(message);
+            }
+            AttachEvent::Disconnected => {
+                self.live_comms.connected = false;
+            }
+        }
+    }
+
+    fn refresh_attach(&mut self) {
+        if let (Some(address), Some(token)) = (self.web.address.clone(), self.web.token.clone())
+            && !self.attach_worker.send(AttachCommand::Configure {
+                base_url: address,
+                token,
+            })
+        {
+            self.live_comms.error = Some("the live attach reader is not running".to_string());
+        }
+    }
+
+    fn reset_attach(&mut self) {
+        self.web.token = None;
+        self.live_comms = LiveComms::default();
+        let _ = self.attach_worker.send(AttachCommand::Disconnect);
+    }
+
+    fn accept_comms(&mut self, event: CommsEvent) {
+        match event {
+            CommsEvent::Loaded {
+                session_id,
+                messages,
+            } => {
+                self.comms.messages = messages;
+                self.comms.session_id = Some(session_id);
+                self.comms.error = None;
+                self.comms.loading = false;
+            }
+            CommsEvent::Unchanged => {
+                self.comms.loading = false;
+            }
+            CommsEvent::Empty => {
+                self.comms.reset();
+                self.comms.loading = false;
+            }
+            CommsEvent::Error { message } => {
+                self.comms.error = Some(message);
+                self.comms.loading = false;
+            }
+        }
+    }
+
+    fn refresh_comms(&mut self) {
+        if self.comms.loading {
+            return;
+        }
+        self.comms.loading = true;
+        self.last_comms_refresh = Some(Instant::now());
+        if !self.comms_worker.send(CommsCommand::Refresh) {
+            self.comms.loading = false;
+            self.comms.error = Some("the Comms reader is not running".to_string());
         }
     }
 
@@ -237,6 +383,19 @@ impl App {
                     self.web.push_log(format!("web harness ready at {address}"));
                 }
             }
+            WebEvent::Attach {
+                generation,
+                address,
+                token,
+            } => {
+                if generation == self.web.generation {
+                    self.web.token = Some(token.clone());
+                    let _ = self.attach_worker.send(AttachCommand::Configure {
+                        base_url: address,
+                        token,
+                    });
+                }
+            }
             WebEvent::Home { generation, home } => {
                 if generation == self.web.generation {
                     self.web.home = Some(home);
@@ -255,6 +414,7 @@ impl App {
                         code_text(code),
                         if success { "success" } else { "not clean" }
                     ));
+                    self.reset_attach();
                 }
             }
             WebEvent::Error {
@@ -267,6 +427,7 @@ impl App {
                     self.web.busy = false;
                     self.web.phase = WebPhase::Stopped;
                     self.web.address = None;
+                    self.reset_attach();
                 }
             }
             WebEvent::Stopped { generation } => {
@@ -275,6 +436,7 @@ impl App {
                     self.web.phase = WebPhase::Stopped;
                     self.web.address = None;
                     self.web.push_log("web harness stopped".to_string());
+                    self.reset_attach();
                 }
             }
         }
@@ -299,6 +461,7 @@ impl App {
                 }
             }
         };
+        self.reset_attach();
         self.web.generation = self.web.generation.wrapping_add(1);
         self.web.busy = true;
         self.notice = None;
@@ -326,6 +489,7 @@ impl App {
         }
         self.web.busy = true;
         self.notice = None;
+        self.reset_attach();
         if !self.web_worker.send(WebCommand::Stop) {
             self.web.busy = false;
             self.notice = Some(Notice::error("the web-harness supervisor is not running"));
@@ -336,6 +500,15 @@ impl App {
         match action {
             Action::Start => self.start_web(),
             Action::Stop => self.stop_web(),
+            Action::OpenComms => {
+                self.comms.open = true;
+                self.log_open = false;
+                self.setup_open = false;
+                self.refresh_comms();
+                if !self.live_comms.connected {
+                    self.refresh_attach();
+                }
+            }
             Action::OpenLog => {
                 self.log_open = true;
                 self.setup_open = false;
@@ -393,6 +566,15 @@ impl App {
 
         self.show_log_modal(ui.ctx());
         self.show_setup_modal(ui.ctx());
+        self.show_comms_modal(ui.ctx());
+        if self.comms.open
+            && !self.comms.loading
+            && self
+                .last_comms_refresh
+                .is_none_or(|at| at.elapsed() >= Duration::from_millis(1_500))
+        {
+            self.refresh_comms();
+        }
 
         let current_prefs = self.chrome.prefs();
         if current_prefs != *self.prefs.value() {
@@ -403,13 +585,16 @@ impl App {
         }
 
         let active = self.web.busy || self.web.phase.is_active();
-        let interval = if self.web.busy {
+        let mut interval = if self.web.busy {
             Duration::from_millis(100)
         } else if active {
             Duration::from_millis(250)
         } else {
             Duration::from_millis(500)
         };
+        if self.comms.open {
+            interval = interval.min(Duration::from_millis(500));
+        }
         ui.ctx().request_repaint_after(interval);
     }
 
@@ -548,9 +733,9 @@ impl App {
                 }
                 ui.label(
                     RichText::new(
-                        "The launch token is passed only to the browser and is never \
-                         shown in the app log. Session control for the web profile \
-                         stays in the browser.",
+                        "The launch token is passed to the browser and, in memory only, to \
+                         the web attach reader; it is never shown in the app log. Session \
+                         control for the web profile stays in the browser.",
                     )
                     .small()
                     .color(palette.text_4),
@@ -558,6 +743,172 @@ impl App {
             },
         );
         self.setup_open = !shown.closed;
+    }
+
+    fn show_comms_modal(&mut self, ctx: &egui::Context) {
+        if !self.comms.open {
+            return;
+        }
+        let palette = palette(ctx);
+        let live = &self.live_comms;
+        let log = &self.comms;
+        let live_active = live.connected || !live.messages.is_empty() || live.live.is_some();
+        let messages: &[CommsMessage] = if live_active {
+            &live.messages
+        } else {
+            &log.messages
+        };
+        let live_text = if live_active {
+            live.live.as_deref().filter(|text| !text.is_empty())
+        } else {
+            None
+        };
+        let transcript = {
+            let mut text = messages
+                .iter()
+                .map(|message| {
+                    let who = match message.role {
+                        CommsRole::User => "YOU",
+                        CommsRole::Assistant => "AI",
+                    };
+                    format!("{who}:\n{}", message.text)
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if let Some(reply) = live_text {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str("AI:\n");
+                text.push_str(reply);
+            }
+            text
+        };
+        let session_id = if live_active {
+            live.session_id.as_deref()
+        } else {
+            log.session_id.as_deref()
+        };
+        let session_label = session_id.map_or_else(
+            || "no session yet".to_string(),
+            |id| {
+                format!(
+                    "{} · session {id}",
+                    if live_active {
+                        "live attach"
+                    } else {
+                        "session log"
+                    }
+                )
+            },
+        );
+        let error = if live_active {
+            live.error.as_deref()
+        } else {
+            log.error.as_deref()
+        }
+        .map(str::to_string);
+        let live_error = if live_active {
+            None
+        } else {
+            live.error.as_deref().map(str::to_string)
+        };
+        let loading = if live_active { false } else { log.loading };
+        let empty_text = if live_active {
+            "Waiting for the live session snapshot…"
+        } else if loading {
+            "Reading the current web session…"
+        } else if error.is_some() {
+            ""
+        } else {
+            "No web session messages yet. Open a chat in the browser, then refresh."
+        };
+        let footer = if live_active {
+            "Live from the web harness over the SDK attach adapter: user and assistant text, \
+             including the streaming assistant text. Reasoning and tool calls are present in \
+             the raw attach frames but are not rendered here."
+        } else {
+            "Read from the web session log. This shows committed user and assistant text; \
+             streaming frames, reasoning, tool calls and the browser's live view are not \
+             included."
+        };
+        let mut refresh = false;
+        let shown = modal::show_with(
+            ctx,
+            "vn-code-comms",
+            "Comms — current session",
+            modal::Size::fixed(760.0, 520.0),
+            &Labels::ENGLISH,
+            |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Refresh").clicked() {
+                        refresh = true;
+                    }
+                    if ui
+                        .add_enabled(!transcript.is_empty(), egui::Button::new("Copy all"))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(transcript.clone());
+                    }
+                    if loading {
+                        ui.spinner();
+                    }
+                    ui.label(RichText::new(session_label).small().color(palette.text_3));
+                });
+                if let Some(error) = &error {
+                    ui.label(RichText::new(error).color(palette.danger));
+                }
+                if let Some(error) = &live_error {
+                    ui.label(
+                        RichText::new(format!("Live attach unavailable: {error}"))
+                            .small()
+                            .color(palette.warn),
+                    );
+                }
+                ui.separator();
+                ScrollArea::vertical()
+                    .id_salt("vn-code-comms-scroll")
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if messages.is_empty() && live_text.is_none() {
+                            ui.label(RichText::new(empty_text).color(palette.text_3));
+                            return;
+                        }
+                        for message in messages {
+                            let (who, color) = match message.role {
+                                CommsRole::User => ("YOU", palette.accent),
+                                CommsRole::Assistant => ("AI", palette.ok),
+                            };
+                            ui.label(RichText::new(who).size(10.0).strong().color(color));
+                            ui.add(
+                                Label::new(RichText::new(&message.text).color(palette.text_2))
+                                    .wrap(),
+                            );
+                            ui.add_space(8.0);
+                            ui.separator();
+                        }
+                        if let Some(reply) = live_text {
+                            ui.label(
+                                RichText::new("AI · streaming")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(palette.ok),
+                            );
+                            ui.add(Label::new(RichText::new(reply).color(palette.text_2)).wrap());
+                            ui.add_space(8.0);
+                            ui.separator();
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.label(RichText::new(footer).small().color(palette.text_4));
+            },
+        );
+        self.comms.open = !shown.closed;
+        if refresh {
+            self.refresh_comms();
+            self.refresh_attach();
+        }
     }
 }
 
@@ -568,6 +919,67 @@ impl eframe::App for App {
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
+    }
+}
+
+/// Fold one `session/follow` frame into the live Comms view. Kept free of
+/// `App` so the frame shapes are unit-testable without a window.
+fn apply_attach_frame(live: &mut LiveComms, frame: serde_json::Value) {
+    match frame.get("type").and_then(serde_json::Value::as_str) {
+        Some("snapshot") => {
+            live.messages.clear();
+            live.live = None;
+            if let Some(records) = frame.get("records").and_then(serde_json::Value::as_array) {
+                for record in records {
+                    if let Some(event) = record.get("event")
+                        && let Some(message) = crate::comms::message_from_event(event)
+                    {
+                        live.messages.push(message);
+                    }
+                }
+            }
+            if let Some(stream) = frame
+                .pointer("/assistantStream/activeAttempt/stream")
+                .and_then(serde_json::Value::as_array)
+            {
+                let text = crate::comms::stream_text(stream);
+                if !text.is_empty() {
+                    live.live = Some(text);
+                }
+            }
+        }
+        Some("event") => {
+            if let Some(event) = frame.get("event")
+                && let Some(message) = crate::comms::message_from_event(event)
+            {
+                let assistant = message.role == CommsRole::Assistant;
+                live.messages.push(message);
+                if assistant {
+                    live.live = None;
+                }
+            }
+        }
+        Some("assistant-stream") => {
+            if let Some(stream_frame) = frame.get("frame") {
+                match stream_frame.get("type").and_then(serde_json::Value::as_str) {
+                    Some("start") => live.live = Some(String::new()),
+                    Some("chunk") => {
+                        let mut text = live.live.take().unwrap_or_default();
+                        if let Some(chunk) = stream_frame.get("chunk") {
+                            crate::comms::append_chunk_text(&mut text, chunk);
+                        }
+                        live.live = Some(text);
+                    }
+                    Some("end") => live.live = None,
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    if live.messages.len() > 500 {
+        let drop = live.messages.len() - 500;
+        live.messages.drain(..drop);
     }
 }
 
@@ -603,6 +1015,9 @@ impl PageState<'_> {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Runtime").small().color(palette.text_4));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Comms").clicked() {
+                    actions.push(Action::OpenComms);
+                }
                 if ui.button("Setup").clicked() {
                     actions.push(Action::OpenSetup);
                 }
@@ -913,5 +1328,42 @@ mod tests {
         assert_eq!(web_port_text(&web), "3099");
         web.address = Some("http://127.0.0.1:4000/".to_string());
         assert_eq!(web_port_text(&web), "4000");
+    }
+
+    #[test]
+    fn attach_frames_become_chat_messages_and_a_live_stream() {
+        let mut live = LiveComms::default();
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "snapshot",
+                "records": [
+                    {"type": "event", "event": {"type": "user/message", "data": {"source": {"kind": "user"}, "content": [{"type": "text", "text": "hi"}]}}},
+                    {"type": "event", "event": {"type": "assistant/message", "data": {"message": {"content": [{"type": "text", "text": "hello"}]}}}}
+                ],
+                "assistantStream": {
+                    "activeAttempt": {"stream": [{"chunk": {"type": "text-chunks", "texts": ["par"]}}]}
+                }
+            }),
+        );
+        assert_eq!(live.messages.len(), 2);
+        assert_eq!(live.live.as_deref(), Some("par"));
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "assistant-stream",
+                "frame": {"type": "chunk", "chunk": {"type": "text-chunks", "texts": ["tial"]}}
+            }),
+        );
+        assert_eq!(live.live.as_deref(), Some("partial"));
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "event",
+                "event": {"type": "assistant/message", "data": {"message": {"content": [{"type": "text", "text": "partial"}]}}}
+            }),
+        );
+        assert_eq!(live.messages.len(), 3);
+        assert_eq!(live.live, None);
     }
 }

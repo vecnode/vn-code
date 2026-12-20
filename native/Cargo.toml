@@ -15,6 +15,10 @@ vn-shell = { git = "https://github.com/vecnode/vn-core", rev = "52f5162c294924f3
 vn-ui = { git = "https://github.com/vecnode/vn-core", rev = "52f5162c294924f359609bbe4762f376e7f21e0f", package = "vn-ui" }
 command-group = { version = "5.0.1", features = ["with-tokio"] }
 serde_json = "1"
+ruzstd = "0.9.1"
+# The web attach reader (Comms modal). Pinned to the attach PR until that
+# adapter is released.
+deepseek-harness-sdk = { git = "https://github.com/vecnode/dsh-rust-sdk", rev = "18d2c92f569a40767f70919b06f3eed36e82193d", features = ["attach"] }
 egui = "0.37.0"
 eframe = { version = "0.37.0", default-features = false, features = [
     "default_fonts",
@@ -24,7 +28,7 @@ eframe = { version = "0.37.0", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util", "macros"] }
 
 # The web profile resolves bundles through its node_modules. The profile uses a
 # junction on Windows and a symlink elsewhere; a junction needs no admin right

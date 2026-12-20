@@ -7,9 +7,9 @@ A small, optional Rust desktop app for the **Web harness** of the vn-code pack.
   itself, opens the browser at the ready URL, and stops the whole process tree.
   No PowerShell, batch file, npm wrapper or repository script is called.
 
-It is built with [vn-core](https://github.com/vecnode/vn-core) and has no SDK
-target. It is not a plugin, not installed by the pack's installer and not loaded
-by the web profile. The release zip is the tracked repository tree, so this
+It is built with [vn-core](https://github.com/vecnode/vn-core) and the optional
+web-attach adapter of the Rust DSH SDK. It is not a plugin, not installed by the
+pack's installer and not loaded by the web profile. The release zip is the tracked repository tree, so this
 crate's source travels with it, but no installer builds or launches it. The
 plugin pack still runs with only Node.js and npm; this crate is a separate
 consumer for people who want a native control surface.
@@ -22,7 +22,9 @@ consumer for people who want a native control surface.
   `DSH_INSTALL_DIR`, or an npm npx cache; if no matching package exists it runs
   Node's `npm-cli.js install` once into the app's runtime directory. The address
   is shown without its launch token, the token is redacted from the app log, and
-  the browser receives the full loopback URL directly.
+  the browser receives the full loopback URL directly. The same token is handed
+  in memory only to the web-attach reader for Comms; it is never displayed,
+  written to disk, or included in error text.
 - **Profile sync:** before the harness starts, `profile.rs` creates
   `$DSH_HOME/profiles/web` when missing, keeps this checkout's bundles in its
   manifest (`dsh-vn-master` last), writes `link:` dependencies, joins every
@@ -35,6 +37,14 @@ consumer for people who want a native control surface.
   button shows a bounded, read-only terminal-style text surface (drag or Ctrl+A
   to select, Ctrl+C to copy) with a Copy all button. Setup holds the web port or
   shows the harness's pin, home, repository, DSH runtime and address.
+- **Comms:** a read-only modal for the running session. When the harness is
+  active it attaches through the SDK's optional web-attach adapter, lists the
+  session for this checkout, follows `session/follow` in real time, and renders
+  the user and assistant text including the streaming assistant text. When the
+  harness is not running (or attach is unavailable) it falls back to reading the
+  newest web session log for this checkout (`sessions/.../session.vN.jsonl.zstd`)
+  on a worker thread. It never sends a prompt or mutates the session; reasoning
+  and tool calls are available in the raw attach frames but are not rendered.
 - **Lifecycle:** the web DSH process uses a killable process group / Windows Job
   Object. Dropping the window sends `Shutdown` and joins the supervisor.
 - **Home:** the web harness resolves `DSH_HOME` with the same ladder as
@@ -42,8 +52,9 @@ consumer for people who want a native control surface.
   `<tree>/.vncode/home`, then `~/.dsh`), so it reaches the same sessions and
   chats. The app's own data folder holds window preferences and its npm cache.
 
-It cannot attach to an already-running DSH web process. Session work for the web
-profile stays in the browser; this window starts, observes and stops the server.
+The app can attach read-only to the web process it launched (and only through the
+SDK's web-attach adapter) to render Comms. Session mutations and prompts stay in
+the browser; this window starts, observes, reads and stops the server.
 
 ## Run and build permissions
 
@@ -121,6 +132,10 @@ and `panic` outside tests.
 
 - `vn-core`, `vn-platform`, `vn-shell`, `vn-ui` pinned to the modal title-bar commit
   from [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`.
+- `deepseek-harness-sdk` with its `attach` feature, pinned to
+  [dsh-rust-sdk#41](https://github.com/42ch-dev/dsh-rust-sdk/pull/41) until that
+  adapter is released.
+- `ruzstd` for reading the web session log fallback.
 - `command-group` 5 with Tokio support, for the process group / Windows Job
   Object that owns DSH.
 - `junction` 2.1 on Windows, for the profile's bundle links without requiring
@@ -134,8 +149,9 @@ warnings`, and `cargo test` are the local gates.
 
 ## Limits
 
-- No attach to an already-running DSH web process.
-- No prompts or session control in this window; those stay in the browser.
+- Read-only attach only: Comms never prompts, approves, cancels or mutates a web
+  session. Reasoning, tool calls and the browser's other panels are not rendered
+  by Comms (the raw attach frames are available from the SDK).
 - No per-turn cancellation; Stop is a process-level forced close.
 - The app uses the machine's Node rather than bundling one; if Node is absent it
   reports how to set `DSH_NODE_EXECUTABLE`. Installing the pinned DSH package
