@@ -12,9 +12,11 @@ reference** to read before it guesses — plus the loop that closes the gap betw
 "a node is playing" and "it sounds like a gong".
 
 It is one row (`supercollider`) with eleven tools, five skills, sixteen example
-instruments, three host routes and one small console tab. Everything below the
-tools is in `lib/engine/`, which knows nothing about the harness — that is what
-lets `mcp/stdio.js` drive the same engine for a client that has no harness at all.
+instruments and three host routes. Host-only: the console tab and its client JS
+were removed, so there is no `dsh.client` and no `lib/client.js`. Everything
+below the tools is in `lib/engine/`, which knows nothing about the harness — that
+is what lets `mcp/stdio.js` drive the same engine for a client that has no
+harness at all.
 
 ## What it adds
 
@@ -55,13 +57,11 @@ lets `mcp/stdio.js` drive the same engine for a client that has no harness at al
   title +6, source path +3, section +2, cross-reference +5, a flat +2 for an
   examples section and +1 for a `list::` section. It is built on first search, not
   at boot.
-- **A console tab, and no more than that** — the session's text since a cursor,
-  one input line, a Stop, and a server readout. No scope, no node-tree canvas, no
-  SynthDef browser, no editor: `.scd` files are claimed so they open in the
-  **shipped editor**, and the agent works on them through `sc_project` /
-  `sc_load`. Edit there, send, hear it here. It registers one tab type and the
-  Start page's capsule for it; the capsule's `title` and `description` are
-  **thunks**, because the bar calls both `()` while it draws the capsule.
+- **Host-only tools, no console tab.** The right-bar console was removed on request,
+  with its `lib/client.js` and `dsh.client` manifest. The tools are the surface:
+  `sc_exec` runs code in the live interpreter, `sc_project` / `sc_load` edit and
+  send `.scd` files, and `sc_play` / `sc_capture` check the audio. The three host
+  routes remain at `/api/dsh-supercollider/{state,console,eval}` for existing callers.
 - **An MCP face for clients that are not the harness** (`mcp/stdio.js`, or
   `npm run mcp`). It is a hand-written JSON-RPC 2.0 server (initialize /
   tools/list / tools/call) over the same engine, because the pack ships no npm
@@ -84,7 +84,7 @@ lets `mcp/stdio.js` drive the same engine for a client that has no harness at al
 | `GET /api/dsh-supercollider/console?cursor=&wait=` | the session's output since a cursor — a long-poll of at most 5 s, because this pack has no SSE and no browser WebSocket anywhere |
 | `POST /api/dsh-supercollider/eval` | one line of sclang into **the same session the agent uses** |
 
-The session is shared: the console and the agent drive one interpreter, which is
+The session is shared: every caller and the agent drive one interpreter, which is
 what makes "type it here, ask the agent about it there" work at all.
 
 ## Requirements

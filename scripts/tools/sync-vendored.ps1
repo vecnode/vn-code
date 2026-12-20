@@ -319,14 +319,13 @@ $vendored = @(
                 Replace = 'const kind=GUIDE_KIND;'
             },
             # The Start page (the guide) is a column of 380px cards in the shipped
-            # bundle. On the pack's right bar that fits one card per row and makes
-            # a short list feel like a landing page. Lay the entries out as a
-            # compact auto-filling grid so a normal-width bar shows two or three
-            # per row; nothing else about the guide (hero, actions, labels) moves.
+            # bundle. On the pack's right bar a single full-width column reads
+            # better: one entry per line, with title and description on that same
+            # line and the shortcut at the end. Nothing else about the guide moves.
             [pscustomobject]@{
-                Label   = 'the Start page is a compact multi-column grid, not one 380px column'
+                Label   = 'the Start page is one full-width column, one entry per line'
                 Find    = '.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex-direction:column;flex:auto;justify-content:safe center;align-items:center;gap:14px;padding:14px 24px;display:flex;overflow-y:auto}'
-                Replace = '.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex:auto;justify-content:stretch;align-content:start;align-items:stretch;gap:10px;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));overflow-y:auto}'
+                Replace = '.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex:auto;justify-content:stretch;align-content:start;align-items:stretch;gap:8px;padding:14px;display:grid;grid-template-columns:minmax(0,1fr);overflow-y:auto}'
             },
             [pscustomobject]@{
                 Label   = 'the Start grid does not spend a row on the empty flex spacer'
@@ -341,7 +340,7 @@ $vendored = @(
             [pscustomobject]@{
                 Label   = 'a Start entry fills its grid cell and is smaller than the 380px card'
                 Find    = '.geFEbW_entry{box-sizing:border-box;width:380px;max-width:100%;min-height:56px;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsl-guide-entry-radius);cursor:pointer;align-items:center;gap:14px;padding:14px 20px;display:flex}'
-                Replace = '.geFEbW_entry{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:44px;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsl-guide-entry-radius);cursor:pointer;align-items:center;gap:10px;padding:9px 12px;display:flex}'
+                Replace = '.geFEbW_entry{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:38px;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsl-guide-entry-radius);cursor:pointer;align-items:center;gap:10px;padding:7px 12px;display:flex}'
             },
             [pscustomobject]@{
                 Label   = 'a Start entry icon fits the smaller card'
@@ -351,12 +350,17 @@ $vendored = @(
             [pscustomobject]@{
                 Label   = 'a Start entry title uses the compact size'
                 Find    = '.geFEbW_entryTitle{white-space:nowrap;text-overflow:ellipsis;font-size:14px;line-height:1.4;overflow:hidden}'
-                Replace = '.geFEbW_entryTitle{white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;line-height:1.4;overflow:hidden}'
+                Replace = '.geFEbW_entryTitle{flex:none;max-width:100%;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;line-height:1.4;overflow:hidden}'
             },
             [pscustomobject]@{
                 Label   = 'a Start entry description uses the compact size'
                 Find    = '.geFEbW_entryDescription{color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;font-size:11px;line-height:1.4;overflow:hidden}'
-                Replace = '.geFEbW_entryDescription{color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;font-size:10.5px;line-height:1.4;overflow:hidden}'
+                Replace = '.geFEbW_entryDescription{flex:1 1 auto;min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;font-size:10.5px;line-height:1.4;overflow:hidden}'
+            },
+            [pscustomobject]@{
+                Label   = 'a Start entry runs title and description on one line'
+                Find    = '.geFEbW_entryText{flex-direction:column;flex:1;gap:3px;min-width:0;display:flex}'
+                Replace = '.geFEbW_entryText{flex-direction:row;align-items:baseline;flex:1;gap:8px;min-width:0;display:flex;overflow:hidden}'
             },
             [pscustomobject]@{
                 Label   = 'a Start grid cell is sized by the grid'

@@ -1,7 +1,7 @@
 # dsh-diagrams (alpha.8)
 
-**Mermaid, TikZ and the Diagram Design kit as one surface: the model writes them as tools, the host validates every
-write with a real parser, TeX engine or contract, and each diagram gets its own right-bar tab.**
+**Mermaid, TikZ and the Diagram Design kit as one host surface: the model writes them as tools and the host validates
+every write with a real parser, TeX engine or contract. Host-only after the Diagrams tab and its client JS were removed.**
 
 A diagram lives in the conversation that drew it, or in the shared **LIBRARY** — one store every conversation
 reads, addressed without naming one (`dsh-resource://diagram/library/<id>`).
@@ -25,19 +25,14 @@ reads, addressed without naming one (`dsh-resource://diagram/library/<id>`).
   label, a Mermaid first line naming another type, a TikZ document of several pages or none; for `html`, a
   picture with nothing to draw it, no dark-theme tokens, no reduced-motion fallback; empty Mermaid and a TikZ
   document with no drawing command are refused outright.
-- **Parsing and drawing are separate verdicts.** The browser reports what it drew to
-  `POST /api/dsh-diagrams/render-report`, read back as `drawn` / `failed` / `stale` / `pending` by one function
-  shared by the tool result, the state route and the pill; a write clears it.
-- **Two tab types, three address shapes.** `diagram` (`priority: 'extension'`) draws one diagram per tab —
-  from `dsh-resource://diagram/session/**`, `.../library/**`, or `.../example/**` for a vendored kit example —
-  at 80% of the pane with a 25%–400% zoom ladder, pan, and a source drawer whose Apply re-validates like a model
-  write. `diagrams` (the index, `sidebar://diagrams`, `priority: 'builtin'`) lists the library, this
-  conversation and the **design kit**, with the one guide entry at `order: 40` (after Files 10, Editor 20,
-  History 30), and a `tool.call.toolview` card per tool draws it inline.
-- **Export** saves what each kind can actually produce - `mmd`/`md`/`svg`/`png` for Mermaid (no PDF), `tex`/`pdf`/`svg`/`png` for TikZ, `html`/`svg` for the kit (no PNG), `json`/`svg`/`png` for a figure (the spec, the compiled vector, and the vector rasterised 3× by the panel) - to the **Desktop of the machine running the harness**,
-  create-exclusively; the client names a format, never a path (a browser download is the fallback). An `html`
-  diagram exports as `.html` (the composed document a person can open) and `.svg` (the picture inside it).
-
+- **No Diagrams tab.** The `diagrams` index, the `diagram` viewer, their Start guide entry,
+  the per-tool cards and all of `lib/client.js` were removed on request. The seven `diagram_*`
+  tools, the skills, the library and the reference corpus remain; their state and render-report
+  host routes still answer for existing callers.
+- **Exports and previews live in the tools/host only.** The former right-bar viewer's
+  download and zoom controls went with its client JS; `diagram_read`, `diagram_verify`,
+  `diagram_kit` examples and the host render-report routes remain. See the older source
+  in git history if you need the removed panel.
 ## The figure compiler (`kind: "figure"`)
 
 A paper figure is not a drawing, it is a **layout problem**: 40–200 labelled boxes, measured type,

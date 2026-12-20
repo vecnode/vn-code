@@ -51,6 +51,28 @@ export function resolveDeckCli(env = process.env, platform = process.platform) {
       }
     }
   }
+  // The ArtCraft installer does not put the CLI on PATH on every platform. The
+  // normal install folder is the documented fallback; an override still wins.
+  const standard = []
+  if (platform === 'win32') {
+    const programFiles = env.ProgramFiles || env.ProgramW6432 || 'C:\\Program Files'
+    standard.push(path.join(programFiles, 'DeckCraft', 'deckcraft-cli.exe'))
+    if (env['ProgramFiles(x86)']) standard.push(path.join(env['ProgramFiles(x86)'], 'DeckCraft', 'deckcraft-cli.exe'))
+    if (env.LOCALAPPDATA) standard.push(path.join(env.LOCALAPPDATA, 'Programs', 'DeckCraft', 'deckcraft-cli.exe'))
+  } else if (platform === 'darwin') {
+    standard.push('/Applications/DeckCraft.app/Contents/MacOS/deckcraft-cli')
+    standard.push(path.join(homedir(), 'Applications', 'DeckCraft.app', 'Contents', 'MacOS', 'deckcraft-cli'))
+  } else {
+    standard.push('/usr/bin/deckcraft-cli', '/usr/local/bin/deckcraft-cli', path.join(homedir(), '.local', 'bin', 'deckcraft-cli'))
+  }
+  for (const candidate of standard) {
+    if (!existsSync(candidate)) continue
+    try {
+      if (statSync(candidate).isFile()) return { command: candidate, source: 'standard install' }
+    } catch {
+      // skip unreadable entries
+    }
+  }
   return { command: '', source: 'missing' }
 }
 

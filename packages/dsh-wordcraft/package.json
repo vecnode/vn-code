@@ -1,0 +1,29 @@
+{
+  "name": "dsh-wordcraft",
+  "version": "0.1.0-alpha.1",
+  "description": "Word documents from the chat: five word_* tools over the user's own WordCraft CLI (storytold/wordcraft, ArtCraft) — word_status, word_commands, word_run (create or edit a document with WordCraft commands and save a .docx), word_export (PDF / HTML / Markdown / PNG) and word_read (text / info / inspect). Host-only, argv-only, paths scoped to the session workspace, zero npm dependencies, no engine bundled, no network egress of its own.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "checks",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "check": "node checks/check-wordcraft.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

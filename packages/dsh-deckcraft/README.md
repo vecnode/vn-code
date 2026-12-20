@@ -56,7 +56,8 @@ source.
 
 - DeckCraft, with its CLI: the per-OS `deckcraft-cli` archive from the
   [releases](https://github.com/storytold/deckcraft/releases). `DSH_DECKCRAFT_CLI`
-  pins a binary PATH does not carry.
+  pins any binary; otherwise PATH and the normal DeckCraft install folder are
+  searched (on Windows: `C:\Program Files\DeckCraft\deckcraft-cli.exe`).
 - No other dependency. The row is Node-only and declared dependency-free.
 
 ## Check

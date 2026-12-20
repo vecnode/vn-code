@@ -1,0 +1,11 @@
+# dsh-wordcraft bundle layer (alpha).
+#
+# One row ('wordcraft') owns the host half: five word_* tools over the machine's
+# own WordCraft CLI, plus the three wordcraft-* skills.
+#
+# Host-only: no dsh.client, no tab, no slot registrations, no routes. Nothing is
+# vendored and nothing is downloaded: wordcraft-cli is the user's own program.
+# Discovered from DSH_WORDCRAFT_CLI, PATH, or the normal WordCraft install folder.
+- insert:
+    - id: wordcraft
+      name: 'dsh-wordcraft'

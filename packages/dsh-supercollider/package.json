@@ -6,7 +6,6 @@
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./client": "./lib/client.js",
     "./engine": "./lib/engine/session.js",
     "./engine/osc": "./lib/engine/osc.js",
     "./package.json": "./package.json"
@@ -33,12 +32,6 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "inject": [
-        "dsh-rightbar"
-      ]
     }
   },
   "engines": {
