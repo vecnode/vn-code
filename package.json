@@ -11,6 +11,6 @@
     "banner": "node scripts/tools/logo/banner.mjs"
   },
   "engines": {
-    "node": ">=24.9"
+    "node": "^24.22.3 || >=26.13.1"
   }
 }

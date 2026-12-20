@@ -127,18 +127,18 @@ $vendored = @(
         Patches = @(
             [pscustomobject]@{
                 Label   = 'lift the two-pane cap: the split intent is bounded by the kit own canSplit'
-                Find    = '(0,_deepseek_ai_dsh_client_ui_dockkit.dockPaneIds)(state).length>=2||'
+                Find    = '(0,_deepseek_ai_dsh_client_ui_dockkit_client.dockPaneIds)(state).length>=2||'
                 Replace = ''
             },
             [pscustomobject]@{
                 Label   = 'lift the two-pane cap: an edge drop is bounded by the kit own canSplit, top and bottom included'
-                Find    = 'if(zone===`top`||zone===`bottom`)return[];if(zone!==`center`&&(0,_deepseek_ai_dsh_client_ui_dockkit.dockPaneIds)(state).length>=2)return[];'
+                Find    = 'if(zone===`top`||zone===`bottom`)return[];if(zone!==`center`&&(0,_deepseek_ai_dsh_client_ui_dockkit_client.dockPaneIds)(state).length>=2)return[];'
                 Replace = ''
             },
             [pscustomobject]@{
                 Label   = 'lift the two-pane cap: the dock surface is bounded by the kit own canSplit'
-                Find    = '(0,_deepseek_ai_dsh_client_ui_dockkit.canSplit)(surface.layout)&&(0,_deepseek_ai_dsh_client_ui_dockkit.dockPaneIds)(surface.layout).length<2'
-                Replace = '(0,_deepseek_ai_dsh_client_ui_dockkit.canSplit)(surface.layout)'
+                Find    = '(0,_deepseek_ai_dsh_client_ui_dockkit_client.canSplit)(surface.layout)&&(0,_deepseek_ai_dsh_client_ui_dockkit_client.dockPaneIds)(surface.layout).length<2'
+                Replace = '(0,_deepseek_ai_dsh_client_ui_dockkit_client.canSplit)(surface.layout)'
             },
             [pscustomobject]@{
                 Label   = 'offer every drop band a pane has, not left and right only'
@@ -151,7 +151,7 @@ $vendored = @(
             # not the other leaves a Split button that says it cannot split.
             [pscustomobject]@{
                 Label   = 'lift the two-pane cap: the split command is bounded by the kit own canSplit'
-                Find    = '||(0,_deepseek_ai_dsh_client_ui_dockkit.dockPaneIds)(layout).length>=2'
+                Find    = '||(0,_deepseek_ai_dsh_client_ui_dockkit_client.dockPaneIds)(layout).length>=2'
                 Replace = ''
             },
             [pscustomobject]@{
@@ -166,7 +166,7 @@ $vendored = @(
             },
             [pscustomobject]@{
                 Label   = 'draw the tree the kit plans, not the flat grid that refuses it'
-                Find    = '_deepseek_ai_dsh_client_ui_dockkit.DockLayout,{'
+                Find    = '_deepseek_ai_dsh_client_ui_dockkit_client.DockLayout,{'
                 Replace = 'DockTree,{'
             },
             [pscustomobject]@{
@@ -246,7 +246,7 @@ $vendored = @(
             #     columns - so it is covered by a fullscreen bar too, which is what
             #     "on top of everything" means for a fullscreen surface. Should the
             #     dock ever need to survive a fullscreen bar, it is THAT package's
-            #     number to raise above 40, not this one's to lower.
+            #     number to raise above 80, not this one's to lower.
             #
             # The kit had already answered this for the FLAT renderer: the fullscreen
             # panel sets `--dsh-dockkit-dock-layer:40` (against 10 when pushed), and
@@ -264,16 +264,20 @@ $vendored = @(
             # `auto`) preserves the kit's own float-above-dock relation rather than
             # stranding them underneath it.
             #
-            # 40 is taken from that ladder, not invented: above everything persistent
-            # (a maximum of 30) and below every transient layer (a minimum of 70), so
-            # dropdowns, dialogs and toasts still win - which "the bar is on top" must
-            # not break. PUSH mode is deliberately left alone: upstream's pushed dock
-            # layer is 10, below the shell's own 11/15/20 chrome, and the two columns
-            # do not overlap there anyway.
+            # The value moved with the line: 0.2.2's highest persistent chrome was
+            # 30, so 40 was enough. 0.3 raises dsh-client-ui-layout's sidebar
+            # drawer column to 71; the fullscreen panel therefore takes 80 - still
+            # below the transient layers (tooltips 100, submenus 101, modal 1000,
+            # toasts/portals 1100), so dropdowns, dialogs and toasts keep winning
+            # over "the bar is on top". The check grades the number against the
+            # pinned core's own z-index declarations so a future bump fails loudly.
+            # PUSH mode is deliberately left alone: upstream's pushed dock layer
+            # is 10, below the shell's own chrome, and the two columns do not
+            # overlap there anyway.
             [pscustomobject]@{
                 Label   = 'put the fullscreen bar on the dock layer above the shell chrome and below the app popovers'
                 Find    = '.P3OORG_panel[data-sidebar-right-panel=fullscreen]{--dsh-dockkit-dock-layer:40}'
-                Replace = '.P3OORG_panel[data-sidebar-right-panel=fullscreen]{--dsh-dockkit-dock-layer:40;z-index:40}'
+                Replace = '.P3OORG_panel[data-sidebar-right-panel=fullscreen]{--dsh-dockkit-dock-layer:40;z-index:80}'
             },
             # The right bar opens EMPTY on the first paint of a fresh session and
             # fills only once the user does something. A store action that changes
@@ -293,7 +297,7 @@ $vendored = @(
                 Label   = 'seed the default page when a surface is first materialized, not only on the next action'
                 Find    = 'function seat(state,sessionId,next){'
                 Replace = @(
-                    'function settleSurface(surface,seed){const counter=counting(surface.minted);const makeTab=id=>seedRecord(id,seed);const settled=(0,_deepseek_ai_dsh_client_ui_dockkit.planSettle)(surface.layout,counter.mint,surface.layout.expanded?makeTab:void 0);if(settled.length===0)return surface;const stepped=(0,_deepseek_ai_dsh_client_ui_dockkit.record)(surface.history,surface.layout,settled);return{layout:stepped.state,history:stepped.history,minted:counter.used()}}',
+                    'function settleSurface(surface,seed){const counter=counting(surface.minted);const makeTab=id=>seedRecord(id,seed);const settled=(0,_deepseek_ai_dsh_client_ui_dockkit_client.planSettle)(surface.layout,counter.mint,surface.layout.expanded?makeTab:void 0);if(settled.length===0)return surface;const stepped=(0,_deepseek_ai_dsh_client_ui_dockkit_client.record)(surface.history,surface.layout,settled);return{layout:stepped.state,history:stepped.history,minted:counter.used()}}',
                     'function seat(state,sessionId,next){',
                     ''
                 ) -join "`n"
@@ -313,6 +317,56 @@ $vendored = @(
                 Label   = 'the default page is always the guide, not whichever single entry won the boot race'
                 Find    = 'const[only,...others]=tabs.guide();const kind=only!==void 0&&others.length===0?only.kind:GUIDE_KIND;'
                 Replace = 'const kind=GUIDE_KIND;'
+            },
+            # The Start page (the guide) is a column of 380px cards in the shipped
+            # bundle. On the pack's right bar that fits one card per row and makes
+            # a short list feel like a landing page. Lay the entries out as a
+            # compact auto-filling grid so a normal-width bar shows two or three
+            # per row; nothing else about the guide (hero, actions, labels) moves.
+            [pscustomobject]@{
+                Label   = 'the Start page is a compact multi-column grid, not one 380px column'
+                Find    = '.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex-direction:column;flex:auto;justify-content:safe center;align-items:center;gap:14px;padding:14px 24px;display:flex;overflow-y:auto}'
+                Replace = '.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex:auto;justify-content:stretch;align-content:start;align-items:stretch;gap:10px;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));overflow-y:auto}'
+            },
+            [pscustomobject]@{
+                Label   = 'the Start grid does not spend a row on the empty flex spacer'
+                Find    = '.geFEbW_guide:after{content:"";flex:0 10%}'
+                Replace = '.geFEbW_guide:after{display:none}'
+            },
+            [pscustomobject]@{
+                Label   = 'the Start hero spans the grid'
+                Find    = '.geFEbW_hero{color:var(--dsw-specific-guide-hero);margin-bottom:16px;display:flex}'
+                Replace = '.geFEbW_hero{color:var(--dsw-specific-guide-hero);margin-bottom:4px;display:flex;grid-column:1/-1;justify-content:center}'
+            },
+            [pscustomobject]@{
+                Label   = 'a Start entry fills its grid cell and is smaller than the 380px card'
+                Find    = '.geFEbW_entry{box-sizing:border-box;width:380px;max-width:100%;min-height:56px;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsl-guide-entry-radius);cursor:pointer;align-items:center;gap:14px;padding:14px 20px;display:flex}'
+                Replace = '.geFEbW_entry{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:44px;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsl-guide-entry-radius);cursor:pointer;align-items:center;gap:10px;padding:9px 12px;display:flex}'
+            },
+            [pscustomobject]@{
+                Label   = 'a Start entry icon fits the smaller card'
+                Find    = '.geFEbW_entryIcon{width:26px;height:26px;color:var(--dsw-alias-label-secondary);flex:none;justify-content:center;align-items:center;display:flex}'
+                Replace = '.geFEbW_entryIcon{width:20px;height:20px;color:var(--dsw-alias-label-secondary);flex:none;justify-content:center;align-items:center;display:flex}'
+            },
+            [pscustomobject]@{
+                Label   = 'a Start entry title uses the compact size'
+                Find    = '.geFEbW_entryTitle{white-space:nowrap;text-overflow:ellipsis;font-size:14px;line-height:1.4;overflow:hidden}'
+                Replace = '.geFEbW_entryTitle{white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;line-height:1.4;overflow:hidden}'
+            },
+            [pscustomobject]@{
+                Label   = 'a Start entry description uses the compact size'
+                Find    = '.geFEbW_entryDescription{color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;font-size:11px;line-height:1.4;overflow:hidden}'
+                Replace = '.geFEbW_entryDescription{color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;font-size:10.5px;line-height:1.4;overflow:hidden}'
+            },
+            [pscustomobject]@{
+                Label   = 'a Start grid cell is sized by the grid'
+                Find    = '.geFEbW_entryCell{width:380px;max-width:100%}'
+                Replace = '.geFEbW_entryCell{width:auto;max-width:none;min-width:0}'
+            },
+            [pscustomobject]@{
+                Label   = 'the Start more-actions anchor spans the grid'
+                Find    = '.geFEbW_moreAnchor{width:380px;max-width:100%;display:flex}'
+                Replace = '.geFEbW_moreAnchor{width:auto;max-width:none;display:flex;grid-column:1/-1}'
             }
         )
     },
@@ -389,13 +443,13 @@ $vendored = @(
             },
             [pscustomobject]@{
                 Label   = 'the review tab shows the picture for a binary image, the shipped comparison otherwise'
-                Find    = 'file!==void 0&&(0,react_jsx_runtime.jsx)(FileDiff,{state:diffState,split,wrap,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}})'
-                Replace = 'file!==void 0&&(file.binary===true&&isReviewImagePath(file.path)?(0,react_jsx_runtime.jsx)(ReviewImage,{path:file.path,cwd:cwd}):(0,react_jsx_runtime.jsx)(FileDiff,{state:diffState,split,wrap,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}}))'
+                Find    = 'file!==void 0&&(0,react_jsx_runtime.jsx)(FileDiff,{state:diffState,split,wrap,t,retry:retryDiff})'
+                Replace = 'file!==void 0&&(file.binary===true&&isReviewImagePath(file.path)?(0,react_jsx_runtime.jsx)(ReviewImage,{path:file.path,cwd:cwd}):(0,react_jsx_runtime.jsx)(FileDiff,{state:diffState,split,wrap,t,retry:retryDiff}))'
             },
             [pscustomobject]@{
                 Label   = 'the changed-file hover preview shows the picture too, once the comparison says binary'
-                Find    = '(0,react_jsx_runtime.jsx)(FileDiff,{state,split:false,wrap:false,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}})'
-                Replace = '((state!==void 0&&state!=="loading"&&state!=="missing"&&state!=="error"&&state.kind==="binary"&&isReviewImagePath(display))?(0,react_jsx_runtime.jsx)(ReviewImage,{path:display,cwd:void 0}):(0,react_jsx_runtime.jsx)(FileDiff,{state,split:false,wrap:false,t,retry:()=>{loadChangesDiff(sessionId,seq,index)}}))'
+                Find    = '(0,react_jsx_runtime.jsx)(FileDiff,{state,split:false,wrap:false,t,retry})'
+                Replace = '((state!==void 0&&state!=="loading"&&state!=="missing"&&state!=="error"&&state.kind==="binary"&&isReviewImagePath(display))?(0,react_jsx_runtime.jsx)(ReviewImage,{path:display,cwd:void 0}):(0,react_jsx_runtime.jsx)(FileDiff,{state,split:false,wrap:false,t,retry}))'
             },
             [pscustomobject]@{
                 Label   = 'the review header counts an image change as an image, not as a binary'

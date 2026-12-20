@@ -6,7 +6,7 @@
 #  install used by "npx @deepseek-ai/dsh web" (DSH_HOME, else ~/.dsh, profile
 #  "web" by default). DSH Desktop is deliberately NOT a target of this pack.
 #
-#  POSIX shell only. This script needs Node.js (>= 24.9), npm and npx - never
+#  POSIX shell only. This script needs Node.js (>= 24.22.3), npm and npx - never
 #  PowerShell; the Windows half is scripts/setup/install-all.ps1, driven by
 #  install.bat.
 #
@@ -110,7 +110,7 @@ fail() {
 
 require_tool() {
   if ! command -v "$1" >/dev/null 2>&1; then
-    fail "required tool \"$1\" was not found on PATH. Install Node.js >= 22 first (https://nodejs.org)."
+    fail "required tool \"$1\" was not found on PATH. Install Node.js >= 24.22.3 first (https://nodejs.org)."
   fi
 }
 

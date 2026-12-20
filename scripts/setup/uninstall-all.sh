@@ -7,7 +7,7 @@
 #  it shipped before (dsh-focus, dsh-files). Removing a bundle also removes its
 #  patch layer, so the docs/rows it carried come back on the next boot.
 #
-#  POSIX shell only: this script needs Node.js (>= 22), npm and npx - never
+#  POSIX shell only: this script needs Node.js (>= 24.22.3), npm and npx - never
 #  PowerShell; the Windows half is scripts/setup/uninstall-all.ps1, driven by
 #  uninstall.bat.
 #
@@ -91,7 +91,7 @@ fail() {
 
 require_tool() {
   if ! command -v "$1" >/dev/null 2>&1; then
-    fail "required tool \"$1\" was not found on PATH. Install Node.js >= 22 first (https://nodejs.org)."
+    fail "required tool \"$1\" was not found on PATH. Install Node.js >= 24.22.3 first (https://nodejs.org)."
   fi
 }
 

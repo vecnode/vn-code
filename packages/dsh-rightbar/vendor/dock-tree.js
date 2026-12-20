@@ -47,7 +47,7 @@
 		 * left/right drops only, since that renderer cannot draw a stacked pane.
 		 */
 		function DockTree(props) {
-			const dockkit = _deepseek_ai_dsh_client_ui_dockkit;
+			const dockkit = _deepseek_ai_dsh_client_ui_dockkit_client;
 			const Surface = dockkit.DockSurface;
 			const bodies = props.renderTab;
 			const keepMounted = props.keepMounted;
