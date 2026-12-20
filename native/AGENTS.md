@@ -37,6 +37,13 @@ it. The root `AGENTS.md` still owns the plugin pack; this file owns this crate.
   `<paths.cache_dir>/npm-cache`, created by the app. The shared user npm cache
   is written concurrently by every other npm run and has produced EPERM start
   failures; do not remove this override or point it at the shared cache.
+- **Windows sandbox label.** DSH's Windows sandbox gives a workspace the Low
+  mandatory integrity label; an exe built inside it inherits that label and runs
+  Low, so its children cannot write `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` or
+  `~/.dsh`. Build and launch through `native/build.ps1` (or `native/build.sh`),
+  which puts the executable outside the workspace, and keep the startup
+  write-probe warning in `app.rs`. Do not try to clear the workspace label from
+  native code.
 - **Keep the plugin pack untouched.** No native code enters `packages/`,
   `scripts/`, the profile loader, or the release zip.
 - **One target at a time, no prompts.** The target switch stays disabled while a

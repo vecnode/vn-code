@@ -74,6 +74,30 @@ Requirements:
 cargo run --manifest-path native/Cargo.toml
 ```
 
+### Windows: do not launch the copy built inside a DSH-sandboxed workspace
+
+DSH's Windows sandbox marks a workspace with the **Low mandatory integrity
+label**. Every executable built inside that workspace inherits the label, so
+Windows starts it at Low integrity. A Low process can only write to the
+Low-labeled workspace: it cannot write to `%APPDATA%`, `%LOCALAPPDATA%`,
+`%TEMP%` or `~/.dsh`. npm then fails with `EPERM` writing its cache, and the
+web harness never starts. The same exe copied out of the workspace runs at the
+normal Medium integrity and works.
+
+Build into a folder outside the workspace and launch that copy:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File native\build.ps1
+# builds into %LOCALAPPDATA%\vn-code\build and copies the launchable exe to
+# %LOCALAPPDATA%\vn-code\bin\vn-code.exe
+```
+
+or, on macOS/Linux, `./native/build.sh` (the Low label is Windows-only; the
+helper still installs a stable copy under `~/.local/bin/vn-code`). Do not run
+`native\target\release\vn-code.exe` from a labeled workspace. The app also
+checks its data folder and npm cache at startup and warns when it cannot write
+them, naming this exact situation.
+
 Pick a target in the page header. Start/Stop, Log and Setup always act on the
 selected target. The target switch is disabled while a runtime is starting,
 running or stopping.
