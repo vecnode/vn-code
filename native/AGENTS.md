@@ -9,16 +9,19 @@ tree and carries its source, but nothing in the pack launches it. The root
 
 - **Safe Rust only.** `unsafe` is forbidden. The crate lints deny `unwrap`,
   `expect`, and `panic` outside tests.
-- **Never run a launcher wait on the frame thread.** `web_worker.rs` owns the web
-  launcher's process tree and its Tokio runtime. The egui thread only sends
-  `Command`s and polls `Event`s. Dropping the window must send `Shutdown` and join
-  the supervisor, so the owned launcher tree is force-closed before the process
-  exits.
+- **Never run a launcher wait or attach read on the frame thread.** `web_worker.rs`
+  owns the web launcher's process tree and its Tokio runtime; `live_comms.rs` owns
+  the SDK web-attach runtime; `comms.rs` owns the session-log reader. The egui
+  thread only sends `Command`s and polls `Event`s. Dropping the window must send
+  `Shutdown` and join every supervisor, so the owned launcher tree is force-closed
+  before the process exits.
 - **The worker boundary is the contract.** Do not add an `.await`, a blocking
   channel receive, or a process spawn to `app.rs`.
 - **Pin the dependencies.** `vn-core` sits at the modal title-bar commit from
-  [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`; move
-  it to the release tag when that change is released. Update the pin and `Cargo.lock`
+  [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`;
+  `deepseek-harness-sdk` sits at the web-attach commit from
+  [dsh-rust-sdk#41](https://github.com/42ch-dev/dsh-rust-sdk/pull/41). Move both to
+  release tags when those changes are released. Update the pins and `Cargo.lock`
   deliberately.
 - **No script launchers.** The app launches the pinned DSH web command directly
   with Node (`node <dsh>/lib/bin.js web --no-open [--port]`). It synchronizes the
@@ -29,8 +32,11 @@ tree and carries its source, but nothing in the pack launches it. The root
   one-time DSH install when no matching package exists.
 - **Never surface the web launch token.** `web_worker.rs` strips token values
   before emitting log lines and exposes only the loopback origin; the browser
-  receives the token-bearing URL directly. Keep the redaction and never write
-  DSH output to disk.
+  receives the token-bearing URL directly. The token is also handed in memory to
+  the web-attach worker (`live_comms.rs`) so the SDK can authenticate; that copy
+  is never displayed, logged or written to disk, and transport errors must not
+  include a URL that carries it. Keep the redaction and never write DSH output to
+  disk.
 - **Own the npm cache.** The one-time DSH install and the DSH child environment
   get `npm_config_cache` pointing at `<paths.cache_dir>/npm-cache`, created by
   the app. The shared user npm cache is written concurrently by every other npm
@@ -49,11 +55,12 @@ tree and carries its source, but nothing in the pack launches it. The root
   `scripts/`, the profile loader, or the release zip.
 - **One runtime, no prompts.** The window has only the Web harness target. Stop
   is a process-level forced close because there is no per-turn cancel RPC. Do not
-  present it as turn cancellation. Session work for the web profile stays in the
-  browser.
-- **No attach-to-a-running-DSH code here.** That is future work and needs a
-  separate application-API adapter; this crate owns one DSH process it launches
-  itself.
+  present it as turn cancellation. Session mutations stay in the browser.
+- **Read-only attach through the SDK only.** Comms may attach to the web process
+  this window launched via the pinned SDK's `attach` feature (`AttachClient`), and
+  may fall back to the web session log. Do not add a second HTTP/WebSocket client
+  in this crate, and never send a prompt, approval, cancel or other mutation
+  through attach. The attach adapter is read-only by contract.
 
 ## Build and check
 

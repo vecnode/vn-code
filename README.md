@@ -13,8 +13,9 @@
 [`native/`](native/README.md) and is built with [vn-core](https://github.com/vecnode/vn-core).
 It controls the pinned Web harness directly: **Start** launches the harness with Node,
 **Stop** closes its process tree, and every start links this checkout's plugins and skills
-into the web profile itself (no PowerShell, batch file or npm wrapper). **Log** and
-**Setup** are modals in the same window; session work stays in the browser.
+into the web profile itself (no PowerShell, batch file or npm wrapper). **Log**,
+**Setup** and **Comms** are modals in the same window; Comms follows the running
+session read-only, while session work stays in the browser.
 
 ```sh
 cargo run --manifest-path native/Cargo.toml
