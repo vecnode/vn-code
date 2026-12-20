@@ -16,8 +16,10 @@ tree and carries its source, but nothing in the pack launches it. The root
   exits.
 - **The worker boundary is the contract.** Do not add an `.await`, a blocking
   channel receive, or a process spawn to `app.rs`.
-- **Pin the dependencies.** `vn-core` is tag `v0.5.8`. Update the pin and
-  `Cargo.lock` deliberately.
+- **Pin the dependencies.** `vn-core` sits at the modal title-bar commit from
+  [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`; move
+  it to the release tag when that change is released. Update the pin and `Cargo.lock`
+  deliberately.
 - **No script launchers.** The app launches the pinned DSH web command directly
   with Node (`node <dsh>/lib/bin.js web --no-open [--port]`). It synchronizes the
   web profile in Rust (`profile.rs`: manifest, bundle links, skills) and opens

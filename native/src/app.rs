@@ -19,6 +19,8 @@ use vn_shell::chrome::{Chrome, FrameOutput, ShellEvent, View};
 use vn_shell::meta::AppMeta;
 use vn_shell::prefs::Prefs;
 use vn_ui::icons::Icon;
+use vn_ui::labels::Labels;
+use vn_ui::modal;
 use vn_ui::theme::{Palette, palette};
 
 use crate::look;
@@ -416,73 +418,63 @@ impl App {
             return;
         }
         let palette = palette(ctx);
-        let mut open = self.log_open;
-        let mut close = false;
-        {
-            let logs = &mut self.web.logs;
-            // One immutable buffer for the whole log: a read-only TextEdit
-            // selects like a terminal (drag or Ctrl+A, then Ctrl+C), and its
-            // lines follow the font's row height instead of `item_spacing.y`.
-            let lines = logs.len();
-            let body = logs.join("\n");
-            egui::Window::new("Log — web harness")
-                .open(&mut open)
-                .title_frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
-                .default_width(820.0)
-                .default_height(460.0)
-                .resizable(true)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(!body.is_empty(), egui::Button::new("Copy all"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(body.clone());
-                        }
-                        if ui.button("Clear").clicked() {
-                            logs.clear();
-                        }
-                        ui.label(
-                            RichText::new(format!("{lines} lines"))
-                                .small()
-                                .color(palette.text_3),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
-                                close = true;
-                            }
-                        });
-                    });
-                    ui.separator();
-                    ScrollArea::vertical()
-                        .id_salt("vn-code-log-scroll")
-                        .stick_to_bottom(true)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if logs.is_empty() {
-                                ui.label(
-                                    RichText::new("No runtime output yet.").color(palette.text_3),
-                                );
-                                return;
-                            }
-                            let mut text = body.as_str();
-                            ui.add(
-                                TextEdit::multiline(&mut text)
-                                    .font(TextStyle::Monospace)
-                                    .text_color(palette.text_2)
-                                    .frame(
-                                        Frame::NONE
-                                            .fill(palette.surface_2)
-                                            .inner_margin(Margin::symmetric(8, 6)),
-                                    )
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(lines)
-                                    .interactive(true),
-                            );
-                        });
+        let logs = &mut self.web.logs;
+        // One immutable buffer for the whole log: a read-only TextEdit selects
+        // like a terminal (drag or Ctrl+A, then Ctrl+C), and its lines follow
+        // the font's row height instead of `item_spacing.y`.
+        let lines = logs.len();
+        let body = logs.join("\n");
+        let shown = modal::show_with(
+            ctx,
+            "vn-code-log",
+            "Log — web harness",
+            modal::Size::fixed(760.0, 460.0),
+            &Labels::ENGLISH,
+            |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!body.is_empty(), egui::Button::new("Copy all"))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(body.clone());
+                    }
+                    if ui.button("Clear").clicked() {
+                        logs.clear();
+                    }
+                    ui.label(
+                        RichText::new(format!("{lines} lines"))
+                            .small()
+                            .color(palette.text_3),
+                    );
                 });
-        }
-        self.log_open = open && !close;
+                ui.separator();
+                ScrollArea::vertical()
+                    .id_salt("vn-code-log-scroll")
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if logs.is_empty() {
+                            ui.label(RichText::new("No runtime output yet.").color(palette.text_3));
+                            return;
+                        }
+                        let mut text = body.as_str();
+                        ui.add(
+                            TextEdit::multiline(&mut text)
+                                .font(TextStyle::Monospace)
+                                .text_color(palette.text_2)
+                                .frame(
+                                    Frame::NONE
+                                        .fill(palette.surface_2)
+                                        .inner_margin(Margin::symmetric(8, 6)),
+                                )
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(lines)
+                                .interactive(true),
+                        );
+                    });
+            },
+        );
+        self.log_open = !shown.closed;
     }
 
     fn show_setup_modal(&mut self, ctx: &egui::Context) {
@@ -490,89 +482,82 @@ impl App {
             return;
         }
         let palette = palette(ctx);
-        let mut open = self.setup_open;
-        let mut close = false;
-        {
-            let web = &mut self.web;
-            egui::Window::new("Setup — web harness")
-                .open(&mut open)
-                .title_frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
-                .default_width(560.0)
-                .resizable(true)
-                .show(ctx, |ui| {
-                    let web_locked = web.busy || web.phase.is_active();
-                    ui.label(RichText::new("Web harness").strong().color(palette.text));
-                    ui.label(
-                        RichText::new(
-                            "The app runs the pinned DSH web command directly with Node and \
-                             the web profile. It links this checkout's bundles and skills \
-                             into the profile itself; no PowerShell, batch file or npm \
-                             wrapper is called.",
-                        )
-                        .small()
-                        .color(palette.text_3),
+        let web = &mut self.web;
+        let shown = modal::show_with(
+            ctx,
+            "vn-code-setup",
+            "Setup — web harness",
+            modal::Size::width(560.0),
+            &Labels::ENGLISH,
+            |ui| {
+                let web_locked = web.busy || web.phase.is_active();
+                ui.label(RichText::new("Web harness").strong().color(palette.text));
+                ui.label(
+                    RichText::new(
+                        "The app runs the pinned DSH web command directly with Node and \
+                         the web profile. It links this checkout's bundles and skills \
+                         into the profile itself; no PowerShell, batch file or npm \
+                         wrapper is called.",
+                    )
+                    .small()
+                    .color(palette.text_3),
+                );
+                ui.add_space(8.0);
+                ui.add_enabled_ui(!web_locked, |ui| {
+                    ui.label(RichText::new("Port").color(palette.text_2));
+                    ui.add(
+                        TextEdit::singleline(&mut web.port)
+                            .hint_text("empty or 0: DSH default (3080)")
+                            .desired_width(180.0),
                     );
-                    ui.add_space(8.0);
-                    ui.add_enabled_ui(!web_locked, |ui| {
-                        ui.label(RichText::new("Port").color(palette.text_2));
-                        ui.add(
-                            TextEdit::singleline(&mut web.port)
-                                .hint_text("empty or 0: DSH default (3080)")
-                                .desired_width(180.0),
-                        );
-                        ui.label(
-                            RichText::new("Passed to DSH as --port when set.")
-                                .small()
-                                .color(palette.text_4),
-                        );
-                    });
-                    ui.add_space(8.0);
-                    let rows = [
-                        ("DSH pin", web.version.clone().unwrap_or_else(|| "—".into())),
-                        (
-                            "Harness home",
-                            web.home.clone().unwrap_or_else(|| "~/.dsh".into()),
-                        ),
-                        ("Repository", web.repo.clone().unwrap_or_else(|| "—".into())),
-                        (
-                            "DSH runtime",
-                            web.runtime.clone().unwrap_or_else(|| "—".into()),
-                        ),
-                        (
-                            "Address",
-                            web.address
-                                .clone()
-                                .unwrap_or_else(|| "waiting for DSH".into()),
-                        ),
-                    ];
-                    for (label, value) in rows {
-                        ui.label(
-                            RichText::new(label.to_uppercase())
-                                .size(9.0)
-                                .color(palette.text_4),
-                        );
-                        ui.add(
-                            Label::new(RichText::new(value).monospace().color(palette.text_2))
-                                .wrap(),
-                        );
-                        ui.add_space(4.0);
-                    }
                     ui.label(
-                        RichText::new(
-                            "The launch token is passed only to the browser and is never \
-                             shown in the app log. Session control for the web profile \
-                             stays in the browser.",
-                        )
-                        .small()
-                        .color(palette.text_4),
+                        RichText::new("Passed to DSH as --port when set.")
+                            .small()
+                            .color(palette.text_4),
                     );
-                    ui.add_space(10.0);
-                    if ui.button("Close").clicked() {
-                        close = true;
-                    }
                 });
-        }
-        self.setup_open = open && !close;
+                ui.add_space(8.0);
+                let rows = [
+                    ("DSH pin", web.version.clone().unwrap_or_else(|| "—".into())),
+                    (
+                        "Harness home",
+                        web.home.clone().unwrap_or_else(|| "~/.dsh".into()),
+                    ),
+                    ("Repository", web.repo.clone().unwrap_or_else(|| "—".into())),
+                    (
+                        "DSH runtime",
+                        web.runtime.clone().unwrap_or_else(|| "—".into()),
+                    ),
+                    (
+                        "Address",
+                        web.address
+                            .clone()
+                            .unwrap_or_else(|| "waiting for DSH".into()),
+                    ),
+                ];
+                for (label, value) in rows {
+                    ui.label(
+                        RichText::new(label.to_uppercase())
+                            .size(9.0)
+                            .color(palette.text_4),
+                    );
+                    ui.add(
+                        Label::new(RichText::new(value).monospace().color(palette.text_2)).wrap(),
+                    );
+                    ui.add_space(4.0);
+                }
+                ui.label(
+                    RichText::new(
+                        "The launch token is passed only to the browser and is never \
+                         shown in the app log. Session control for the web profile \
+                         stays in the browser.",
+                    )
+                    .small()
+                    .color(palette.text_4),
+                );
+            },
+        );
+        self.setup_open = !shown.closed;
     }
 }
 

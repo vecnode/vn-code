@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-//  scripts/tools/logo/banner.mjs - the README banner, 1280 x 320.
+//  scripts/tools/logo/banner.mjs - the README banner.
 //
 //  The banner was hand-made once and would have been re-made by hand every time a
-//  plugin is added. It is generated instead, beside the mark, from the same
-//  browser helper and the same jade: the number is a constant the renderer reads
-//  from the package tree, and the glow, the rings and the type are one page.
+//  plugin is added. It is generated instead, from the tree: the counts, the plugin
+//  names and the skill names below are all read at render time, so the picture
+//  cannot list an older pack than the repository carries.
 //
-//  The geometry is measured off the banner it replaced, so this is the same
-//  picture - eyebrow at y 86, the headline band 123-177, the subhead 185-211, a
-//  list row 220-239 - with jade instead of the old neon green, the real plugin
-//  count, two list rows, and "Node application." where "No core patches." was.
+//  The palette is black, white and neutral grey - no jade accent - and the app is
+//  described as a Rust application. The geometry is measured off the banner it
+//  replaced: eyebrow, headline band, subhead, then two labelled lists using a
+//  six-column grid so every plugin and every skill fits without being renamed.
 //
 //  Run:
 //    node scripts/tools/logo/banner.mjs              write assets/vncode-banner7.png
@@ -22,7 +22,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { findBrowser, shoot } from './chrome.mjs'
-import { JADE, MUTED, PAPER } from './marks.mjs'
 import { readHeader } from './png.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -33,39 +32,52 @@ const repo = path.resolve(here, '..', '..', '..')
 const out = path.join(repo, 'assets', 'vncode-banner7.png')
 
 const INK = '#05060A'
-const SIZE = { width: 1280, height: 320 }
+const PAPER = '#FFFFFF'
+const LIGHT = '#D4D4D4'
+const MUTED = '#A3A3A3'
+const FAINT = '#7A7A7A'
+const LINE = '#2E2E2E'
+const COLUMNS = 6
 
-// The two counts are read from the tree, not remembered: the number of bundles in
-// the pack, and the number of skill folders those bundles carry (`skills/<name>/`,
-// which is exactly what the installers copy into $DSH_HOME/skills).
-const plugins = fs.readdirSync(path.join(repo, 'packages'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).length
-const skills = fs
+// Read the current pack instead of listing it by hand. A package directory is a
+// plugin; every directory under a package's `skills/` is a skill the installer
+// copies into $DSH_HOME/skills. Sorted, so a rename moves one label, not the page.
+const packages = fs
   .readdirSync(path.join(repo, 'packages'), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
-  .flatMap((entry) => {
-    const root = path.join(repo, 'packages', entry.name, 'skills')
-    return fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((skill) => skill.isDirectory()) : []
-  }).length
+  .map((entry) => entry.name)
+  .sort()
+const plugins = packages.map((name) => name.replace(/^dsh-/, ''))
+const skills = [
+  ...new Set(
+    packages.flatMap((name) => {
+      const root = path.join(repo, 'packages', name, 'skills')
+      return fs.existsSync(root)
+        ? fs.readdirSync(root, { withFileTypes: true }).filter((skill) => skill.isDirectory()).map((skill) => skill.name)
+        : []
+    }),
+  ),
+].sort()
+
+const rows = (count) => Math.ceil(count / COLUMNS)
+const SIZE = { width: 1280, height: 246 + (rows(plugins.length) + rows(skills.length)) * 15 }
 
 const COPY = {
   eyebrow: 'VNCODE \u00b7 ADE',
-  count: String(plugins),
-  countTail: 'plugins, ',
-  skills: String(skills),
+  count: String(plugins.length),
+  countTail: 'plugins,',
+  skillCount: String(skills.length),
   skillsTail: 'skills.',
-  subhead: 'Node application.',
-  // Two rows of about one row's width, so the list reads as a list rather than a
-  // paragraph. The first row is the one the hand-made banner already carried.
-  rows: ['PDF, OCR, diagrams, media, lab, editor', 'docker, wsl, research, huggingface, skills, themes'],
+  subhead: 'Rust application.',
+  pluginLabel: 'PLUGINS',
+  skillLabel: 'SKILLS',
+  pluginNames: plugins,
+  skillNames: skills,
 }
 
-const rgba = (hex, alpha) => {
-  const channel = (at) => parseInt(hex.slice(at, at + 2), 16)
-  return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${alpha})`
-}
+const grid = (items) => items.map((item) => `<div class="item">${item}</div>`).join('\n      ')
 
 export function bannerHtml(copy = COPY) {
-  const jade = (alpha) => rgba(JADE.core, alpha)
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   @page { margin: 0 }
   html,body { margin:0; padding:0; width:${SIZE.width}px; height:${SIZE.height}px; overflow:hidden;
@@ -74,33 +86,46 @@ export function bannerHtml(copy = COPY) {
     -webkit-font-smoothing:antialiased; font-kerning:normal }
   .bg { position:absolute; inset:0;
     background:
-      radial-gradient(760px 620px at 900px 150px, ${jade(0.52)} 0%, ${jade(0.20)} 38%, rgba(5,6,10,0) 72%),
-      radial-gradient(1500px 900px at 1080px 160px, ${jade(0.10)} 0%, rgba(5,6,10,0) 70%);
+      radial-gradient(820px 620px at 1010px 80px, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 42%, rgba(5,6,10,0) 72%),
+      radial-gradient(1500px 900px at 1080px 160px, rgba(255,255,255,0.04) 0%, rgba(5,6,10,0) 70%);
   }
   .rings { position:absolute; inset:0;
-    background: repeating-radial-gradient(circle at 900px 158px,
-      rgba(0,0,0,0) 0 109px, ${jade(0.50)} 109px 110px);
-    -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0) 38%, rgba(0,0,0,0.55) 62%, #000 100%);
-            mask-image: linear-gradient(90deg, rgba(0,0,0,0) 38%, rgba(0,0,0,0.55) 62%, #000 100%);
+    background: repeating-radial-gradient(circle at 1010px 80px,
+      rgba(0,0,0,0) 0 109px, rgba(255,255,255,0.07) 109px 110px);
+    -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0) 36%, rgba(0,0,0,0.55) 62%, #000 100%);
+            mask-image: linear-gradient(90deg, rgba(0,0,0,0) 36%, rgba(0,0,0,0.55) 62%, #000 100%);
   }
-  .text { position:absolute; left:64px; top:0; width:1000px }
-  .eyebrow { position:absolute; left:0; top:81px; font-size:14px; font-weight:600;
-    letter-spacing:0.14em; color:${MUTED} }
-  .headline { position:absolute; left:0; top:112px; font-size:56px; font-weight:700;
-    letter-spacing:-0.02em; line-height:1.05; white-space:nowrap }
-  .headline .n { color:${JADE.highlight} }
-  .subhead { position:absolute; left:0; top:176px; font-size:28px; font-weight:600; color:${PAPER} }
-  .row { position:absolute; left:0; width:560px; font-size:20px; color:${MUTED} }
-  .row1 { top:213px }
-  .row2 { top:242px }
+  .text { position:absolute; left:56px; top:40px; width:${SIZE.width - 112}px }
+  .eyebrow { font-size:12px; font-weight:600; letter-spacing:0.18em; color:${FAINT};
+    line-height:15px; margin:0 0 10px }
+  .headline { font-size:48px; font-weight:700; letter-spacing:-0.02em; line-height:1.05;
+    white-space:nowrap; color:${LIGHT} }
+  .headline .n { color:${PAPER} }
+  .subhead { font-size:24px; font-weight:600; color:${PAPER}; line-height:1.2;
+    margin:2px 0 22px }
+  .label { font-size:10px; font-weight:600; letter-spacing:0.16em; color:${FAINT};
+    line-height:14px; margin:0 0 6px }
+  .grid { display:grid; grid-template-columns:repeat(${COLUMNS}, minmax(0, 1fr));
+    column-gap:12px; row-gap:0; font-size:10.5px; line-height:14.5px; color:${MUTED};
+    margin:0 0 18px }
+  .item { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  .rule { height:1px; background:${LINE}; margin:0 0 14px }
 </style></head><body>
   <div class="bg"></div>
   <div class="rings"></div>
   <div class="text">
     <div class="eyebrow">${copy.eyebrow}</div>
-    <div class="headline"><span class="n">${copy.count}</span> ${copy.countTail}<span class="n">${copy.skills}</span> ${copy.skillsTail}</div>
+    <div class="headline"><span class="n">${copy.count}</span> ${copy.countTail} <span class="n">${copy.skillCount}</span> ${copy.skillsTail}</div>
     <div class="subhead">${copy.subhead}</div>
-    ${copy.rows.map((row, index) => `<div class="row row${index + 1}">${row}</div>`).join('\n    ')}
+    <div class="label">${copy.pluginLabel}</div>
+    <div class="grid">
+      ${grid(copy.pluginNames)}
+    </div>
+    <div class="rule"></div>
+    <div class="label">${copy.skillLabel}</div>
+    <div class="grid">
+      ${grid(copy.skillNames)}
+    </div>
   </div>
 </body></html>
 `
@@ -118,13 +143,16 @@ try {
     if (header.width !== SIZE.width || header.height !== SIZE.height) {
       throw new Error(`the banner is ${header.width}x${header.height}, not ${SIZE.width}x${SIZE.height}`)
     }
-    console.log(`ok: the banner is ${header.width}x${header.height}, ${plugins} plugins, ${skills} skills`)
+    console.log(`ok: the banner is ${header.width}x${header.height}, ${plugins.length} plugins, ${skills.length} skills`)
     process.exit(0)
   }
   const browser = findBrowser(explicit)
   console.log(`browser   ${browser}`)
   shoot({ browser, html: bannerHtml(), width: SIZE.width, height: SIZE.height, out })
-  console.log(`banner    ${path.relative(repo, out)} - ${plugins} plugins, ${skills} skills, ${COPY.rows.length} list rows`)
+  console.log(
+    `banner    ${path.relative(repo, out)} - ${plugins.length} plugins, ${skills.length} skills, ` +
+      `${rows(plugins.length)} plugin rows, ${rows(skills.length)} skill rows`,
+  )
 } catch (error) {
   console.error('banner.mjs: ' + error.message)
   process.exit(1)
