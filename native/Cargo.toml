@@ -29,6 +29,12 @@ eframe = { version = "0.37.0", default-features = false, features = [
 ] }
 tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util", "net"] }
 
+# The web profile resolves bundles through its node_modules. The profile uses a
+# junction on Windows and a symlink elsewhere; a junction needs no admin right
+# or Developer Mode, unlike a symlink.
+[target.'cfg(windows)'.dependencies]
+junction = "2.1"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

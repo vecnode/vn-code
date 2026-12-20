@@ -1,0 +1,7 @@
+# DSH's Windows sandbox labels the workspace with the Low mandatory integrity
+# label. An executable linked inside it inherits that label and runs at Low
+# integrity, where its child npm/DSH processes cannot write AppData, TEMP or
+# ~/.dsh. Keep Cargo's output next to the checkout, outside the labeled tree,
+# so `cargo build --release` produces a normal Medium-integrity executable.
+[build]
+target-dir = "../.vncode-target"
