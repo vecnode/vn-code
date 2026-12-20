@@ -2838,6 +2838,22 @@ const resultEvent = (seq, callId, text, isError) =>
     turn: 1,
     step: 1,
     message: {
+      role: 'tool',
+      source: { kind: 'tool', callId },
+      toolCallId: callId,
+      // The 0.3 line: text blocks live directly on the tool message and the
+      // failure flag sits beside them. This is the shape real sessions carry.
+      content: [{ type: 'text', text }],
+      isError: isError === true,
+    },
+  })
+// The 0.2 line wrapped the same content in one ToolResultBlock at content[0].
+// The fold still accepts it so an old session log keeps its dropdown output.
+const legacyResultEvent = (seq, callId, text, isError) =>
+  ev(seq, 'tool/result', {
+    turn: 1,
+    step: 1,
+    message: {
       role: 'user',
       source: { kind: 'tool', callId },
       content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text }], isError: isError === true }],
@@ -2854,6 +2870,9 @@ check('activity: the exit code is read off the marker', activityModel.groups[0].
 check('activity: the marker leaves the body', activityModel.groups[0].commands[0].output, 'FAIL')
 check('activity: a call with no result is still running', activityModel.groups[0].commands[1].status, 'running')
 check('activity: counts separate commands from failures', JSON.stringify(activityModel.counts), '{"shell":2,"other":0,"running":1,"failed":1,"otherRunning":0,"otherFailed":0}')
+const legacyResultModel = buildActivityFromEvents([callEvent(10, 'l1', 'npm test'), legacyResultEvent(11, 'l1', 'legacy output\n[exit code: 0]')])
+check('activity: an older ToolResultBlock still yields its output', legacyResultModel.groups[0].commands[0].output, 'legacy output')
+check('activity: ...and its exit status', legacyResultModel.groups[0].commands[0].status, 'ok')
 // alpha.11: the numbers the Agent control WEARS are the COMMANDS'. A conversation
 // whose only tool call was a `read` - and had it fail - used to paint the red
 // failure badge and the red header dot ("1 failed") while its own tooltip said
@@ -2981,20 +3000,35 @@ check('activity view: the prompt captions the group', activityViewMarkup.include
 check('activity view: the group names its turn', activityViewMarkup.includes('turn 1'))
 check('activity view: a command draws', activityViewMarkup.includes('npm test') && activityViewMarkup.includes('data-dsh-cmdbar-cmd="c1"'))
 check('activity view: the exit pill draws', activityViewMarkup.includes('exit 1') && activityViewMarkup.includes('exit 0'))
-// 20 output lines (the exit marker is consumed), so the first 12 draw and line 13
-// must not - with the count of what is hidden offered as the way to see it.
+// Rows are collapsed by default: the dock is a one-line-per-command list. No
+// output, no output actions and no "Show all" paragraph until the reader opens
+// the row - only then are all the lines drawn.
 check(
-  'activity view: long output is clamped with a way to see it',
-  activityViewMarkup.includes('Show all 20 lines') && activityViewMarkup.includes('line 12') && activityViewMarkup.includes('line 13') === false,
+  'activity view: collapsed rows print no output at all',
+  activityViewMarkup.includes('line 1') === false && activityViewMarkup.includes('FAIL') === false && activityViewMarkup.includes('Show all') === false,
+)
+check(
+  'activity view: collapsed rows hide the output actions too',
+  activityViewMarkup.includes('Copy output') === false && activityViewMarkup.includes('Copy command') === false,
+)
+check(
+  'activity view: output is drawn only inside an expanded row, with no line clamp',
+  cmdbarSource.includes('const shown = expanded ? lines : []') &&
+    cmdbarSource.includes('expanded && shown.length > 0') &&
+    cmdbarSource.includes("h('pre', { className: 'dsc-out' }, shown.join('\\n'))") &&
+    cmdbarSource.includes('OUTPUT_CLAMP_LINES') === false &&
+    /expanded\s*\?\s*h\(/.test(cmdbarSource) &&
+    cmdbarSource.includes("'Copy output'"),
 )
 // alpha.12: the row offers copying and NOTHING that runs. "Run in Terminal" typed
 // a command into a PTY this package owned; with the terminals gone there is no
 // shell of ours to type into.
 check(
-  'activity view: the actions draw, and none of them runs anything',
-  activityViewMarkup.includes('Copy command') &&
-    activityViewMarkup.includes('Copy output') &&
-    activityViewMarkup.includes('Run in Terminal') === false,
+  'activity: the expanded row offers copy, and nothing that runs anything',
+    cmdbarSource.includes("'Copy command'") &&
+    cmdbarSource.includes("'Copy output'") &&
+    activityViewMarkup.includes('Run in Terminal') === false &&
+    /expanded\s*\?\s*h\(\s*'div',\s*\{\s*className: 'dsc-cmdActs' \}/.test(cmdbarSource),
 )
 // alpha.15: THE FILTERS ARE IN THE BAR, not in a second toolbar row. The view
 // draws the log and nothing else; the dock's bar draws the chips, as the app's
@@ -3167,7 +3201,11 @@ check(
     /[\w$]writeClipboard/.test(cmdbarSource.split('primitives.writeClipboard').join('').replace(/^[ \t]*\*.*$/gm, '')) === false,
 )
 const activityRunningMarkup = renderActivityView([callEvent(1, 'r1', 'sleep 30')])
-check('activity view: a running command says so', activityRunningMarkup.includes('>running<') && activityRunningMarkup.includes('Running'))
+check('activity view: a running command says so in its status pill', activityRunningMarkup.includes('>running<'))
+check(
+  'activity view: a running row stays one line collapsed and explains the wait when opened',
+  activityRunningMarkup.includes('Running') === false && cmdbarSource.includes("expanded && entry.status === 'running'") && cmdbarSource.includes("'Running in the background\\u2026' : 'Running\\u2026'"),
+)
 const activityUnavailableMarkup = renderToStaticMarkup(
   h(ActivityView, {
     sessionId: 's1',
@@ -3426,422 +3464,99 @@ check(
   check('supercollider console renders its frame', scMarkup.includes('class="dsu-console"') && scMarkup.includes('sclang — Enter to send') && scMarkup.includes('>Stop<'))
 }
 
-// ------------------------------------------------------- dsh-frontend-craft
-// The Frontend tab: findings + artifacts over the host's own routes. What is
-// pinned here is what a person sees before any scan and what the Start page
-// evaluates: the guide capsule is CALLED (the bar draws it with `title()` and
-// `description?.()`), the tab claims no file address, and the first paint is the
-// empty state rather than a crash on a missing session.
-{
-  const fc = loadBundle('packages/dsh-frontend-craft/lib/client.js', {})
-  check('frontend bundle id', fc.id, 'dsh-frontend-craft')
-  check('frontend inject', JSON.stringify(fc.exports.inject), '["slots","sidebarRightTabs"]')
-  const fcCssTag = fc.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-frontend-craft/tab.css').pop()
-  const fcCss = fcCssTag ? fcCssTag.textContent : ''
-  check('frontend stylesheet injected', fcCss.includes('.dfc-root{') && fcCss.includes('.dfc-snip{'))
-  const fcTypes = []
-  const fcSeats = {}
-  fc.exports.apply({
-    slots: {
-      inject: (name, fn) => fn(),
-      register(spec, component) {
-        fcSeats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
-        return () => {}
-      },
-    },
-    sidebarRightTabs: { register: (definition) => (fcTypes.push(definition), () => {}), entries: () => [] },
-    effect: (fn) => fn(),
-    logger: { debug() {}, warn() {} },
-  })
-  check('frontend type registered', fcTypes.length === 1 && fcTypes[0].id + '/' + fcTypes[0].kind, 'dsh-frontend-craft/frontend-craft')
-  check('frontend claims no file address', fcTypes[0].patterns === undefined && fcTypes[0].canOpen === undefined, true)
-  const fcCapsule = (fcTypes[0].guide ?? [])[0] ?? {}
-  check(
-    'frontend guide capsule answers the Start page',
-    typeof fcCapsule.title === 'function' && typeof fcCapsule.description === 'function' && fcCapsule.title() === 'Frontend craft' && fcCapsule.description().length > 0 && Number.isFinite(fcCapsule.order),
-  )
-  check(
-    'frontend seats',
-    Object.keys(fcSeats).sort().join(','),
-    'sidebar.right.pane.tab#dsh-frontend-craft,sidebar.right.pane.tab.title#dsh-frontend-craft',
-  )
-  const fcTitle = fcSeats['sidebar.right.pane.tab.title#dsh-frontend-craft'].component
-  check('frontend title seat renders', renderToStaticMarkup(h(fcTitle)).includes('Frontend'))
-  const fcMarkup = renderToStaticMarkup(h(fcSeats['sidebar.right.pane.tab#dsh-frontend-craft'].component, { sessionId: '' }))
-  check('frontend body renders its frame', fcMarkup.includes('class="dfc-root"') && fcMarkup.includes('>Frontend<'))
-  check('frontend body offers the four views', ['Findings', 'Artifacts', 'Directions', 'Preview'].every((label) => fcMarkup.includes('>' + label + '<')))
-  const fcPreview = fc.exports.__internals.Preview
-  const fcNoRender = renderToStaticMarkup(h(fcPreview, { render: null }))
-  check('frontend preview explains the empty render', fcNoRender.includes('No render yet.') && fcNoRender.includes('fe_render'))
-  const fcRenderView = {
-    id: '0123456789abcdef',
-    url: 'file:///tmp/page.html',
-    viewports: [
-      { width: 1440, height: 900, label: 'desktop', size: { width: 1440, height: 900 }, findings: [] },
-      { width: 390, height: 844, label: 'phone', size: { width: 390, height: 844 }, findings: [{ antipattern: 'render-contrast', name: 'Text below WCAG AA contrast', description: 'x', file: 'file:///tmp/page.html', line: 0, snippet: 'p 2.6:1', measured: true }] },
-    ],
-    errors: [],
-  }
-  const fcRendered = renderToStaticMarkup(h(fcPreview, { render: fcRenderView }))
-  check('frontend preview draws the picture from its own route', fcRendered.includes('/api/dsh-frontend-craft/render-image?id=0123456789abcdef&amp;w=1440'))
-  check('frontend preview switches viewport', fcRendered.includes('>phone 390<') && fcRendered.includes('>desktop 1440<'))
-  const fcDirections = fc.exports.__internals.Directions
-  const fcNoDeal = renderToStaticMarkup(h(fcDirections, { deal: null, pick: null, busy: false, onPick: () => {} }))
-  check('frontend directions view explains the empty round', fcNoDeal.includes('No direction round yet.') && fcNoDeal.includes('fe_direction'))
-  const fcDeal = {
-    seed: 'abc123',
-    mode: 'persuade',
-    scope: 'direction',
-    assigned: 'Swiss rail timetable',
-    cards: [
-      { position: 1, name: 'Swiss rail timetable', thesis: 'Precision as the brand.' },
-      { position: 2, name: 'Risograph zine', thesis: 'Ink and overprint.' },
-    ],
-  }
-  const fcHand = renderToStaticMarkup(h(fcDirections, { deal: fcDeal, pick: null, busy: false, onPick: () => {} }))
-  check('frontend directions view marks the assigned card', fcHand.includes('the roll') && fcHand.includes('Build this') && fcHand.includes('Re-roll') && fcHand.includes('The category standard'))
-  const fcPicked = renderToStaticMarkup(h(fcDirections, { deal: fcDeal, pick: 'Risograph zine', busy: false, onPick: () => {} }))
-  check('frontend directions view shows the recorded pick', fcPicked.includes('chosen') && fcPicked.includes('picked: Risograph zine'))
-  check('frontend body opens on the empty state', fcMarkup.includes('Nothing scanned yet.'))
-  check('frontend body names the missing workspace', fcMarkup.includes('no workspace bound to this tab'))
+// ------------------------------------------ removed right-bar tabs
+// The Frontend craft, Docker and Research tabs were removed on request. Their
+// plugins, tools, routes and skills stay; only the browser halves are gone.
+// These assertions pin the absence so a client bundle cannot come back through
+// a manifest or a stale file without this check failing.
+for (const name of ['dsh-frontend-craft', 'dsh-docker', 'dsh-research']) {
+  const manifest = JSON.parse(readFileSync(path.join(repo, 'packages', name, 'package.json'), 'utf8'))
+  check(name + ': the right-bar tab is removed', manifest.dsh.client === undefined && manifest.exports['./client'] === undefined, true)
+  check(name + ': the client bundle is gone', existsSync(path.join(repo, 'packages', name, 'lib', 'client.js')), false)
+  const source = readFileSync(path.join(repo, 'packages', name, 'lib', 'index.js'), 'utf8')
+  check(name + ': the host half does not claim a tab', /sidebarRightTabs|sidebar\.right\.pane\.tab/.test(source), false)
 }
 
-// ----------------------------------------------------------- dsh-proto-lab
-// The Lab tab: a frame with a run picker, over the host's own composed preview.
+// ---------------------------------------------------------------- dsh-p5js
+// The p5.js tab: a frame with a run picker, over the host's own composed preview.
 //
 // The interesting claim is `canOpen`, which is where this tab could take over
 // EVERY `.html` in the workspace if it were written carelessly. It is narrowed to
-// an address that resolves to a run, and both directions are driven below - a run
-// address opens, an ordinary page does not.
+// an address that resolves to a p5.js run - and openFrameworks runs are a
+// different plugin, so they are refused here. Both directions are driven below.
 {
-  const dpl = loadBundle('packages/dsh-proto-lab/lib/client.js', {})
-  check('proto-lab bundle id', dpl.id, 'dsh-proto-lab')
-  check('proto-lab inject', JSON.stringify(dpl.exports.inject), '["slots","sidebarRightTabs"]')
-  const dplCssTag = dpl.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-proto-lab/lab.css').pop()
-  check('proto-lab stylesheet injected', dplCssTag !== undefined && dplCssTag.textContent.includes('.dpl-frame iframe{') && dplCssTag.textContent.includes('.dpl-list{'))
-  const dplTypes = []
-  const dplSeats = {}
-  dpl.exports.apply({
+  const p5 = loadBundle('packages/dsh-p5js/lib/client.js', {})
+  check('p5 bundle id', p5.id, 'dsh-p5js')
+  check('p5 inject', JSON.stringify(p5.exports.inject), '["slots","sidebarRightTabs"]')
+  const p5CssTag = p5.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-p5js/lab.css').pop()
+  check('p5 stylesheet injected', p5CssTag !== undefined && p5CssTag.textContent.includes('.dpl-frame iframe{') && p5CssTag.textContent.includes('.dpl-list{'))
+  const p5Types = []
+  const p5Seats = {}
+  p5.exports.apply({
     slots: {
       inject: (name, fn) => fn(),
       register(spec, component) {
-        dplSeats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
+        p5Seats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
         return () => {}
       },
     },
-    sidebarRightTabs: { register: (definition) => (dplTypes.push(definition), () => {}), entries: () => [] },
+    sidebarRightTabs: { register: (definition) => (p5Types.push(definition), () => {}), entries: () => [] },
     effect: (fn) => fn(),
     logger: { debug() {}, warn() {} },
   })
-  check('proto-lab type registered', dplTypes.length === 1 && dplTypes[0].id + '/' + dplTypes[0].kind, 'dsh-proto-lab/dsh-proto-lab')
+  check('p5 type registered', p5Types.length === 1 && p5Types[0].id + '/' + p5Types[0].kind, 'dsh-p5js/dsh-p5js')
   check(
-    'proto-lab seats',
-    Object.keys(dplSeats).sort().join(','),
-    'sidebar.right.pane.tab#dsh-proto-lab,sidebar.right.pane.tab.title#dsh-proto-lab',
+    'p5 seats',
+    Object.keys(p5Seats).sort().join(','),
+    'sidebar.right.pane.tab#dsh-p5js,sidebar.right.pane.tab.title#dsh-p5js',
   )
-  const dplSeatsOk = dplSeats['sidebar.right.pane.tab#dsh-proto-lab'] !== undefined && dplSeats['sidebar.right.pane.tab.title#dsh-proto-lab'] !== undefined
-  check('proto-lab seats a body and a title', dplSeatsOk, true)
+  check('p5 seats a body and a title', p5Seats['sidebar.right.pane.tab#dsh-p5js'] !== undefined && p5Seats['sidebar.right.pane.tab.title#dsh-p5js'] !== undefined, true)
 
-  // THE NARROWING, both ways. A run's entry point opens; anything else does not -
-  // including an `.html` that merely sits beside a run rather than inside one.
-  const open = dplTypes[0].canOpen
+  // THE NARROWING, both ways. A p5 run's entry point opens; an ordinary page or
+  // an openFrameworks run does not - the other runtime is dsh-openframeworks now.
+  const open = p5Types[0].canOpen
   const opens = [
     'lab/p5js/flow-field/index.html',
-    '/abs/workspace/lab/openframeworks/drifting-field/index.html',
+    '/abs/workspace/lab/p5js/flow-field/index.html',
     'lab\\p5js\\flow-field\\index.html',
     'lab/p5js/flow-field/notes.html?v=2',
   ]
   const refuses = [
     'index.html',
     'docs/guide.html',
-    'packages/dsh-proto-lab/README.md',
+    'packages/dsh-p5js/README.md',
     'lab/p5js/index.html',
     'lab/flow-field/index.html',
     'lab/p5js/flow-field/sketch.js',
+    'lab/openframeworks/drifting-field/index.html',
   ]
-  check('proto-lab opens a run entry point', opens.every((address) => open(address) === true), true)
-  check('proto-lab refuses everything that is not a run', refuses.every((address) => open(address) === false), true)
-  check('proto-lab reads the run out of the address', dpl.exports.__internals.runFromAddress('lab/p5js/flow-field/index.html').run, 'p5js/flow-field')
+  check('p5 opens a p5 run entry point', opens.every((address) => open(address) === true), true)
+  check('p5 refuses everything that is not a p5 run', refuses.every((address) => open(address) === false), true)
+  check('p5 reads the run out of the address', p5.exports.__internals.runFromAddress('lab/p5js/flow-field/index.html').run, 'p5js/flow-field')
+  check('p5 answers null for an openFrameworks run', p5.exports.__internals.runFromAddress('lab/openframeworks/drifting-field/index.html'), null)
 
   // The capsule, CALLED - the two expressions the Start page evaluates.
-  const dplCapsule = (dplTypes[0].guide ?? [])[0] ?? {}
+  const p5Capsule = (p5Types[0].guide ?? [])[0] ?? {}
   check(
-    'proto-lab guide capsule answers the Start page',
-    typeof dplCapsule.title === 'function' && typeof dplCapsule.description === 'function' && dplCapsule.title() === 'Lab' && dplCapsule.description().length > 0 && Number.isFinite(dplCapsule.order),
+    'p5 guide capsule answers the Start page',
+    typeof p5Capsule.title === 'function' && typeof p5Capsule.description === 'function' && p5Capsule.title() === 'p5.js' && p5Capsule.description().length > 0 && Number.isFinite(p5Capsule.order),
   )
-  check('proto-lab capsule carries no bare `label`', dplCapsule.label === undefined, true)
+  check('p5 capsule carries no bare `label`', p5Capsule.label === undefined, true)
 
-  const dplTitle = dplSeats['sidebar.right.pane.tab.title#dsh-proto-lab'].component
-  const dplBody = dplSeats['sidebar.right.pane.tab#dsh-proto-lab'].component
-  check('proto-lab title seat renders', renderToStaticMarkup(h(dplTitle, { address: 'lab/p5js/flow-field/index.html' })).includes('flow-field'))
-  const dplMarkup = renderToStaticMarkup(h(dplBody, { address: null }))
-  check('proto-lab lab renders its frame', dplMarkup.includes('class="dpl"') && dplMarkup.includes('class="dpl-bar"') && dplMarkup.includes('Reroll'))
-}
+  const p5Title = p5Seats['sidebar.right.pane.tab.title#dsh-p5js'].component
+  const p5Body = p5Seats['sidebar.right.pane.tab#dsh-p5js'].component
+  check('p5 title seat renders', renderToStaticMarkup(h(p5Title, { address: 'lab/p5js/flow-field/index.html' })).includes('flow-field'))
+  const p5Markup = renderToStaticMarkup(h(p5Body, { address: null }))
+  check('p5 lab renders its frame', p5Markup.includes('class="dpl"') && p5Markup.includes('class="dpl-bar"') && p5Markup.includes('Reroll'))
 
-// ------------------------------------------------------------ dsh-research
-// The Research tab: the run list, the gates a person answers, and the provenance
-// behind them.
-//
-// The claim worth driving is the GATE FORM, because the whole package turns on it
-// and it lives HERE, in the browser half: a gate that needs the user's own words
-// cannot be sent without them, an override cannot be sent without a reason, and
-// the POST body carries exactly the five fields the host route validates - text
-// sent EXACTLY as typed, because the label promises "verbatim". The render pieces
-// are exported as plain-prop components for exactly this reason: a server render
-// runs no effect, so the body a check can reach is always its READING state, and
-// the form, the timeline and the provenance block would otherwise be untested
-// markup.
-{
-  const dsr = loadBundle('packages/dsh-research/lib/client.js', {})
-  check('research bundle id', dsr.id, 'dsh-research')
-  check('research inject', JSON.stringify(dsr.exports.inject), '["slots","sidebarRightTabs"]')
-  const dsrCssTag = dsr.document.head.children
-    .filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-research/research.css')
-    .pop()
-  check(
-    'research stylesheet injected',
-    dsrCssTag !== undefined && dsrCssTag.textContent.includes('.dsr-gate{') && dsrCssTag.textContent.includes('.dsr-run[aria-current="true"]'),
-  )
-
-  const dsrTypes = []
-  const dsrSeats = {}
-  dsr.exports.apply({
-    slots: {
-      inject: (name, fn) => fn(),
-      register(spec, component) {
-        dsrSeats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
-        return () => {}
-      },
-    },
-    sidebarRightTabs: { register: (definition) => (dsrTypes.push(definition), () => {}), entries: () => [] },
-    effect: (fn) => fn(),
-    logger: { debug() {}, warn() {} },
-  })
-  check('research registers ONE page type', dsrTypes.length === 1 && dsrTypes[0].id + '/' + dsrTypes[0].kind, 'dsh-research/dsh-research')
-  // A page type must claim NO file: a pattern or a `canOpen` here would take a
-  // surface away from a file type the pack already opens.
-  check('research claims no pattern and no file', dsrTypes[0].patterns === undefined && dsrTypes[0].canOpen === undefined, true)
-  check(
-    'research seats',
-    Object.keys(dsrSeats).sort().join(','),
-    'sidebar.right.pane.tab#dsh-research,sidebar.right.pane.tab.title#dsh-research',
-  )
-  // The capsule, CALLED - the two expressions the Start page evaluates.
-  const dsrCapsule = (dsrTypes[0].guide ?? [])[0] ?? {}
-  check(
-    'research guide capsule answers the Start page',
-    typeof dsrCapsule.title === 'function' && typeof dsrCapsule.description === 'function' && dsrCapsule.title() === 'Research' && dsrCapsule.description().length > 0 && Number.isFinite(dsrCapsule.order),
-  )
-  check('research capsule carries no bare `label`', dsrCapsule.label === undefined, true)
-
-  const dsrTitle = dsrSeats['sidebar.right.pane.tab.title#dsh-research'].component
-  check('research title seat renders', renderToStaticMarkup(h(dsrTitle, {})).includes('>Research<'))
-  const dsrBody = dsrSeats['sidebar.right.pane.tab#dsh-research'].component
-  const dsrMarkup = renderToStaticMarkup(h(dsrBody, {}))
-  check('research body renders its reading state', dsrMarkup.includes('class="dsr"') && dsrMarkup.includes('data-dsr-root="research"'))
-
-  const R = dsr.exports.__internals
-  const pendingGate = {
-    id: 'g2-intake',
-    stage: 'frame',
-    question: 'Does this document report experiments or data analyses that YOU ran yourself?',
-    requiresText: true,
-    options: [
-      { value: 'no_experiments_declared', label: 'No - this run reports no experiments of mine' },
-      { value: 'experiments_declared', label: 'Yes - I ran experiments this document reports', overrides: true },
-    ],
-    answer: null,
-  }
-  const answeredGate = {
-    ...pendingGate,
-    answer: { at: '2026-01-02T03:04:05.000Z', value: 'no_experiments_declared', text: 'Nothing was run - this is a desk review.', reason: '' },
-  }
-
-  // ---- the pure halves, driven directly
-  check('a gate with no answer is pending', R.isAnswered(pendingGate), false)
-  check('and one with an answer is not', R.isAnswered(answeredGate), true)
-  check('the pending list keeps host order', R.pendingGates({ gates: [answeredGate, pendingGate] }).map((gate) => gate.id).join(','), 'g2-intake')
-  check('the answered list is the other half', R.answeredGates({ gates: [answeredGate, pendingGate] }).map((gate) => gate.id).join(','), 'g2-intake')
-  check('the label comes from the option the answer names', R.answerLabel(answeredGate), 'No - this run reports no experiments of mine')
-  check('and the text is the person\'s own words', R.answerText(answeredGate), 'Nothing was run - this is a desk review.')
-  check('a run is named by its title', R.runLabel({ title: 'A paper', slug: 'a-paper' }), 'A paper')
-  check('and by its slug when it has none', R.runLabel({ title: '  ', slug: 'a-paper' }), 'a-paper')
-  check('and never renders undefined', R.runLabel(null), '')
-  check('the run row counts what is waiting', R.pendingCount({ gates: { pending: 2, total: 2 } }), 2)
-  check('a row with no counters waits on nothing', R.pendingCount({}), 0)
-  check('an unknown stage shows as itself, not blank', R.stageLabel('invented-later').length > 0, true)
-  check('a timestamp renders as a time', R.formatStamp('2026-01-02T03:04:05.000Z').length > 0, true)
-  check('an absent timestamp renders as a blank, not "Invalid Date"', R.formatStamp(''), '')
-  // The divisor is 1024, so the UNIT has to be binary: this panel and the host
-  // half's own `sizeOf` report the same run, and "2 kB" for 2048 bytes would be a
-  // different number (2000) wearing the same label.
-  check('bytes read as a binary size', /^2(\.0)? KiB$/.test(R.formatBytes(2048)), true)
-  check('a small file reads in bytes', R.formatBytes(999), '999 B')
-  check('and nonsense reads as nothing', R.formatBytes('nonsense'), '')
-
-  // ---- the rules the whole package turns on
-  check('an override option wants a reason', R.wantsReason(pendingGate, 'experiments_declared'), true)
-  check('a plain confirm does not', R.wantsReason(pendingGate, 'no_experiments_declared'), false)
-  check(
-    'with no declared overrides, any choice but the first wants one',
-    R.wantsReason({ options: [{ value: 'a' }, { value: 'b' }] }, 'b') && R.wantsReason({ options: [{ value: 'a' }, { value: 'b' }] }, 'a') === false,
-    true,
-  )
-  check(
-    'the POST body carries EXACTLY what the host route validates',
-    Object.keys(R.gatePayload('a-run', pendingGate, { value: 'no_experiments_declared', text: 'Mine.', reason: '' })).sort().join(','),
-    'id,slug,text,value',
-  )
-  check(
-    'and a reason rides along only when there is one',
-    Object.keys(R.gatePayload('a-run', pendingGate, { value: 'experiments_declared', text: '', reason: 'Because.' })).sort().join(','),
-    'id,reason,slug,text,value',
-  )
-  // Verbatim means verbatim: the space a person typed survives to the route.
-  check('the answer text is not trimmed or reworded', R.gatePayload('a-run', pendingGate, { value: 'x', text: '  as typed  ', reason: '' }).text, '  as typed  ')
-  check('and the project query encodes the slug', R.projectQuery('a b/c'), '/api/dsh-research/project?slug=a%20b%2Fc')
-
-  // ---- the form itself, as a person meets it
-  const formMarkup = renderToStaticMarkup(h(R.GateForm, { gate: pendingGate, onSubmit: () => {} }))
-  check('the pending gate form draws the question', formMarkup.includes('YOU ran yourself'), true)
-  check('and both options', formMarkup.includes('No - this run reports no experiments of mine') && formMarkup.includes('Yes - I ran experiments this document reports'), true)
-  check('and a box for the person\'s own words', formMarkup.includes('data-dsr-field="text"'), true)
-  check('and does not offer the submit before a choice is made', formMarkup.includes('disabled'), true)
-  check('and says the answer is recorded verbatim', formMarkup.includes('verbatim'), true)
-
-  const timelineMarkup = renderToStaticMarkup(h(R.AnsweredTimeline, { gates: [answeredGate] }))
-  check('an answered gate shows the person\'s words', timelineMarkup.includes('Nothing was run - this is a desk review.'), true)
-  check('and never shows it as a form', timelineMarkup.includes('data-dsr-field'), false)
-
-  // Provenance is the one place a long instruction must arrive WHOLE: a summary
-  // of what the user asked for is the failure this package exists to prevent.
-  const longInstruction = 'I want this recorded exactly as I wrote it, at length. '.repeat(9)
-  const provMarkup = renderToStaticMarkup(
-    h(R.PassportBlock, {
-      passport: { instructions: [{ at: '2026-01-02T03:04:05.000Z', verbatim: longInstruction }], receipts: [{ at: '2026-01-02T03:04:05.000Z', tool: 'rs_new', summary: 'created a run' }] },
-    }),
-  )
-  check('a long instruction reaches the panel in full', provMarkup.includes(longInstruction), true)
-  check('and the receipt names its tool', provMarkup.includes('rs_new'), true)
-
-  const filesMarkup = renderToStaticMarkup(h(R.FileList, { files: [{ path: 'doc/paper.md', bytes: 2048 }] }))
-  check('the file list shows a path and a size', filesMarkup.includes('doc/paper.md') && /2(\.0)? KiB/.test(filesMarkup), true)
-  check('and an empty run says so rather than drawing nothing', renderToStaticMarkup(h(R.FileList, { files: [] })).length > 20, true)
-
-  // The person's own edit - the feature that makes a run something you keep and
-  // change rather than a report you read: a `.md` file under `doc/` or `plan/` is a
-  // button, and nothing else is, because a hand-edited ledger is not a ledger.
-  const editableMarkup = renderToStaticMarkup(
-    h(R.FileList, {
-      files: [{ path: 'doc/paper.md', bytes: 100 }, { path: 'sources/smith.pdf', bytes: 10 }, { path: 'ledger/claims.jsonl', bytes: 20 }],
-      onEdit: () => {},
-      openPath: 'doc/paper.md',
-    }),
-  )
-  check('a document file is offered for editing', editableMarkup.includes('data-dsr-file="doc/paper.md"'), true)
-  check('a stored source is not', editableMarkup.includes('data-dsr-file="sources/smith.pdf"'), false)
-  check('and neither is a ledger', editableMarkup.includes('data-dsr-file="ledger/claims.jsonl"'), false)
-  check('the open file is marked as current', editableMarkup.includes('aria-current="true"'), true)
-  check('without an onEdit nothing is a button', renderToStaticMarkup(h(R.FileList, { files: [{ path: 'doc/paper.md', bytes: 1 }] })).includes('data-dsr-file'), false)
-
-  const editorMarkup = renderToStaticMarkup(h(R.FileEditor, { file: 'doc/paper.md', text: '# A paper\n\nA sentence.\n', verdict: null, onSave: () => {}, onClose: () => {} }))
-  check('the editor renders a box with the file\'s text', editorMarkup.includes('data-dsr-field="document"') && editorMarkup.includes('A sentence.'), true)
-  check('and a Save and a Close', editorMarkup.includes('data-dsr-save="doc/paper.md"') && editorMarkup.includes('>Close<'), true)
-  check('and says where the save lands and what the syntax is', editorMarkup.includes('on disk') && editorMarkup.includes('{#c0142}'), true)
-  const okVerdict = renderToStaticMarkup(
-    h(R.FileEditor, { file: 'doc/paper.md', text: 'x', verdict: { ok: true, words: 2, claims: 1, errors: [], warnings: [] }, onSave: () => {}, onClose: () => {} }),
-  )
-  check('a clean save says the ledger still agrees', okVerdict.includes('data-dsr-verdict="ok"'), true)
-  // The verdict is what a human edit gets INSTEAD of a refusal, so it has to name
-  // what broke: "there is a problem" would send the person hunting for it.
-  const badVerdict = renderToStaticMarkup(
-    h(R.FileEditor, {
-      file: 'doc/paper.md',
-      text: 'x',
-      verdict: { ok: false, words: 2, claims: 1, errors: [{ code: 'span-unrecorded', detail: 'claim c0009 is marked in the document but has no ledger row' }], warnings: [] },
-      onSave: () => {},
-      onClose: () => {},
-    }),
-  )
-  check('a save that broke the agreement names the code', badVerdict.includes('data-dsr-verdict="problems"') && badVerdict.includes('span-unrecorded'), true)
-
-  // ---- what the document rests on, and the build
-  const claimsMarkup = renderToStaticMarkup(
-    h(R.ClaimsSection, {
-      claims: [
-        { id: 'c0001', text: 'Completion rose by 25 points.', status: 'unverified', tier: '', strength: 'causal', strengthVerdict: '', section: 'results', judge: '', reason: '', sources: [{ key: 'smith2024', locator: 'p. 7' }] },
-        { id: 'c0002', text: 'Nothing supports this one.', status: 'unsupported', tier: 'r3-support', strength: 'descriptive', strengthVerdict: 'overstated', section: 'intro', judge: 'a reader', reason: 'the source says the opposite', sources: [] },
-      ],
-    }),
-  )
-  check('the claims section draws a chip per claim', claimsMarkup.includes('data-status="unsupported"') && claimsMarkup.includes('data-status="unverified"'), true)
-  check('and names the source and the locator it rests on', claimsMarkup.includes('smith2024') && claimsMarkup.includes('p. 7'), true)
-  check('and says when a claim can never pass r1', claimsMarkup.includes('cannot pass r1'), true)
-  check('and who judged the ones that were judged', claimsMarkup.includes('judged by a reader') && claimsMarkup.includes('the source says the opposite'), true)
-  check('and shows a claim\'s own strength verdict when it has one', claimsMarkup.includes('overstated'), true)
-
-  const sourcesMarkup = renderToStaticMarkup(
-    h(R.SourcesSection, {
-      sources: [
-        { key: 'smith2024', kind: 'journal-article', year: '2024', title: 'The effect of X on Y', files: 1, bytes: 100, hasText: true, textSource: 'crossref' },
-        { key: 'jones2023', kind: 'report', year: '2023', title: 'A report', files: 0, bytes: 0, hasText: false, textSource: '' },
-      ],
-    }),
-  )
-  // Whether a source can be checked at all is the point of this section: no text
-  // means `r2-locate` has nothing to search, and no bytes means nothing was kept.
-  check('the sources section says what can be checked', sourcesMarkup.includes('no text') && sourcesMarkup.includes('no bytes'), true)
-  check('and where the text came from when there is one', sourcesMarkup.includes('text from crossref'), true)
-
-  const outlineMarkup = renderToStaticMarkup(
-    h(R.OutlineSection, {
-      project: { outline: { source: 'sections', words: 1200, citations: 3, parts: [{ slug: 'results', file: 'doc/sections/results.md' }], sections: [{ slug: 'results', title: 'Results', level: 2, words: 400, claims: 2 }] } },
-    }),
-  )
-  check('the outline names its sections and their weight', outlineMarkup.includes('Results') && outlineMarkup.includes('400w'), true)
-  check('and an unwritten document says so', renderToStaticMarkup(h(R.OutlineSection, { project: {} })).includes('Nothing written yet'), true)
-
-  const buildMarkup = renderToStaticMarkup(h(R.BuildSection, { ready: ['md', 'ris', 'bib', 'enw', 'docx', 'html', 'tex', 'package'], onBuild: async () => null }))
-  check('the build section offers what it can write', ['md', 'ris', 'bib', 'enw', 'docx', 'html', 'tex', 'package'].every((id) => buildMarkup.includes('data-dsr-build="' + id + '"')), true)
-  // Every format the host advertises is implemented, so the panel offers them all and
-  // there is no "(later)" left to label. Asserted as an ABSENCE, because the failure
-  // this guards against is a stale disabled branch coming back.
-  check('and labels none of them as not-yet, because none of them are', buildMarkup.includes('(later)') || buildMarkup.includes('data-dsr-ready="no"'), false)
-  check('and offers both drafts', buildMarkup.includes('data-dsr-draft="watermark"') && buildMarkup.includes('data-dsr-draft="clean"'), true)
-
-  // ---- the new pure readers
-  check('the structure reader invents no verdict', R.structureOf({}).ok, true)
-  check('and reports a real one with its codes', R.structureOf({ structure: { ok: false, errors: 2, warnings: 1, codes: ['unknown-source'] } }).codes.join(','), 'unknown-source')
-  // The panel's format list is EXACTLY what the host reports, all clickable. It used
-  // to append a hardcoded "coming soon" list so a format could be shown disabled with
-  // the phase that would bring it - and that list is the reason the panel would have
-  // gone on saying "docx (later)" after the DOCX writer landed. A list kept in the
-  // client cannot know a builder shipped and silently omits one the host grew, so the
-  // host is the authority; its own check asserts that everything it advertises is
-  // implemented.
-  check('the build list is exactly what the host reports, all ready', R.buildFormats(['md', 'docx', 'package']).map((one) => one.id + (one.ready ? '+' : '-')).join(','), 'md+,docx+,package+')
-  check('and it invents nothing the host did not report', R.buildFormats(['md']).map((one) => one.id).join(','), 'md')
-  check('and `all` is not offered as a button', R.buildFormats(['md', 'all']).map((one) => one.id).join(','), 'md')
-  check('the status roll counts what the host sent', JSON.stringify(R.statusRoll([{ status: 'unverified' }, { status: 'unverified' }, { status: 'supported' }])), '{"unverified":2,"supported":1}')
-  check('the outline reader survives a payload with no outline', R.outlineOf({}).sections.length, 0)
-  check('and the claims reader one with no claims', R.claimsOf({}).length, 0)
-  check('the build route constant is the row\'s own', R.BUILD_ROUTE, '/api/dsh-research/build')
-
-  // An empty root must name the tool call that starts a run - an agent reads this
-  // screen too, and "no runs" with no next step is a dead end.
-  check('the empty state names the tool call', renderToStaticMarkup(h(R.EmptyState, {})).includes('rs_new'), true)
-
-  // ---- source-level pins on the two things that would quietly undo the point
-  const dsrSource = readFileSync(path.join(repo, 'packages/dsh-research/lib/client.js'), 'utf8')
-  check('the tab polls only while it is visible', dsrSource.includes('visibilitychange') && dsrSource.includes('visibilityState'), true)
-  check('and reads this plugin\'s own routes only', /['"]https?:\/\//.test(dsrSource), false)
-  // The four paths the panel may call, BY VALUE: the row registers these exact
-  // strings, so a typo here is a 404 in a panel nobody is watching.
-  check(
-    'the panel\'s route constants are the row\'s own',
-    [R.STATE_ROUTE, R.PROJECT_ROUTE, R.GATE_ROUTE, R.FILE_ROUTE].join(','),
-    '/api/dsh-research/state,/api/dsh-research/project,/api/dsh-research/gate,/api/dsh-research/file',
-  )
+  // The openFrameworks split is real: its package has no browser half and no tab,
+  // and the old combined dsh-proto-lab package is gone from disk.
+  const ofManifest = JSON.parse(readFileSync(path.join(repo, 'packages/dsh-openframeworks/package.json'), 'utf8'))
+  check('openFrameworks has its own bundle, with no browser half', ofManifest.name === 'dsh-openframeworks' && ofManifest.dsh.client === undefined && ofManifest.exports['./client'] === undefined, true)
+  check('openFrameworks has no lib/client.js', existsSync(path.join(repo, 'packages/dsh-openframeworks/lib/client.js')), false)
+  check('the old combined proto-lab package is gone', existsSync(path.join(repo, 'packages/dsh-proto-lab')), false)
+  const ofHost = readFileSync(path.join(repo, 'packages/dsh-openframeworks/lib/index.js'), 'utf8')
+  check('openFrameworks is host-only', /sidebarRightTabs|sidebar\.right\.pane\.tab/.test(ofHost) === false, true)
 }
 
 // -------------------------------------------------------------- dsh-browser
@@ -5445,95 +5160,46 @@ check(
   'audio top bar is the 38px pane header',
   audioCss.includes('.dsa-tools{flex:none;display:flex;align-items:center;gap:6px;box-sizing:border-box;height:38px;'),
 )
-// The zoom is a LAYOUT width - the scrollable spacer is the file's duration
-// times the pixels per second - never a CSS transform, and the canvas that
-// paints the waveform is VIEWPORT-ANCHORED over it, because a canvas cannot be
-// hundreds of thousands of pixels wide.
+// THE DRAWING IS WAVESURFER.JS, VENDORED. The old hand-written canvas renderer
+// is gone on purpose; these pins assert the library is loaded and drives the
+// waveform, and that no custom canvas drawing code is left behind.
 check(
-  'the zoom moves the layout, never a transform',
-  audioSource.includes("style: { width: contentWidth + 'px', height: contentHeight + 'px' }") &&
-    audioCss.includes('.dsa-spacerBox{position:relative}') &&
-    audioSource.includes('const totalPx = Math.max(1, Math.round(duration * pxPerSecond))') &&
-    audioCss.includes('transform:') === false,
+  'the audio viewer loads the vendored WaveSurfer.js from its own route',
+  audioSource.includes("const WAVESURFER_ROUTE = '/api/dsh-audio/vendor/wavesurfer.js'") &&
+    audioSource.includes('script.src = WAVESURFER_ROUTE') &&
+    audioSource.includes('window.WaveSurfer') &&
+    audioSource.includes('WaveSurfer.create(options)'),
 )
-check('the canvas is viewport-anchored over the file-wide spacer', audioCss.includes('.dsa-canvas{position:sticky;left:0;'))
 check(
-  'a zoom keeps the time under the anchor',
-  audioSource.includes('const timeAtAnchor = (scroller.scrollLeft + anchorX - GUTTER) / current') &&
-    audioSource.includes('element.scrollLeft = Math.max(0, GUTTER + timeAtAnchor * clamped - anchorX)') &&
-    audioSource.includes('window.requestAnimationFrame(restore)'),
+  'WaveSurfer draws the waveform and owns zoom, seeking and the playhead',
+  audioSource.includes("ws.on('timeupdate'") &&
+    audioSource.includes('dragToSeek: true') &&
+    audioSource.includes('ws.zoom(next)') &&
+    audioSource.includes('ws.zoom(0)') &&
+    audioSource.includes("ws.loadBlob(new Blob([wav], { type: 'audio/wav' }), channelPeaks, totalDuration)") &&
+    audioSource.includes("ws.load('', channelPeaks, totalDuration)"),
 )
-// Ctrl/Cmd + wheel zooms at the POINTER, and the listener must be native and
-// non-passive: React's own wheel listener is passive, so a preventDefault
-// inside it does nothing and the browser's Ctrl+wheel page zoom fires too.
 check(
-  'wheel zoom is a non-passive listener at the pointer',
-  audioSource.includes("scroller.addEventListener('wheel', listener, { passive: false })") &&
-    audioSource.includes('zoomTo(ppsRef.current * factor, { x: event.clientX, y: event.clientY })') &&
-    audioSource.includes('if (event.shiftKey) {'),
+  'no hand-written canvas renderer remains',
+  ['context.fillRect', "getContext('2d')", 'canvasRef', 'requestAnimationFrame(restore)', 'ppsRef', "addEventListener('wheel'"].every((token) => audioSource.includes(token) === false),
 )
-// A trackpad pinch is a STREAM of wheel events that all land before the next
-// render, so the handler must read a ref written synchronously by every move;
-// reading the `pxPerSecond` state would compute every step from the same base
-// and the gesture would under-zoom badly (the bug dsh-image shipped once).
 check(
-  'a pinch compounds on a synchronous zoom ref',
-  audioSource.includes('const ppsRef = useRef(MIN_PPS)') &&
-    audioSource.includes('ppsRef.current = clamped') &&
-    audioSource.includes('const current = ppsRef.current'),
+  'the renderer is fed decoded peaks and a WAV made from decoded samples',
+  audioSource.includes('function surferPeaks(peaks, samples, buffer, channels)') &&
+    audioSource.includes('const channelPeaks = surferPeaks(peaks, samples, buffer, channels)') &&
+    audioSource.includes('function wav16Bytes(channels, sampleRate)'),
 )
-// The cursor says what a press would do where it is: a track's bottom edge
-// resizes, the ruler pans, a track selects. A static grab cursor over a
-// waveform that selects is a promise the surface does not keep.
-check(
-  'the cursor follows what a press would do there',
-  audioSource.includes("canvas.style.cursor = 'grabbing'") &&
-    audioSource.includes("canvas.style.cursor = 'ew-resize'") &&
-    audioSource.includes("canvas.style.cursor = 'ns-resize'") &&
-    audioSource.includes("point && point.handle >= 0 ? 'ns-resize'"),
-)
-// THE TRACKS ARE ROWS, and the height is ONE number the reader drags: any
-// track's bottom edge resizes every track at once, because a waveform is read
-// across tracks and separately sized tracks would no longer line up.
-check(
-  'a track edge drags a height that every track shares',
-  audioSource.includes('const MIN_TRACK_H = 24') &&
-    audioSource.includes('const MAX_TRACK_H = 420') &&
-    audioSource.includes('const HANDLE_GRAB = 5') &&
-    audioSource.includes("dragRef.current = { kind: 'resize', y: event.clientY, height: trackHeight }") &&
-    audioSource.includes('setTrackHeight(Math.round(next))') &&
-    audioSource.includes('const [trackHeight, setTrackHeight] = useState(TRACK_H)'),
-)
-// Each track is ONE row all the way across, and the gutter cell beside it is
-// exactly as tall: the left part of the picture is the same track as the
-// waveform next to it, and the name and the reading stay together in it.
-check(
-  'a track is one row, gutter cell and all',
-  audioSource.includes('context.fillRect(GUTTER, RULER_H + track * trackStride, cssWidth - GUTTER, trackHeight)') &&
-    audioSource.includes('context.fillRect(0, top, GUTTER, trackHeight)') &&
-    audioSource.includes('const twoLines = trackHeight >= 42'),
-)
-check('there is no amplitude-gain button any more', audioSource.includes("'data-audio-action': 'gain'") === false)
-check(
-  'the toolbar counts tracks, and one track is a row',
-  audioSource.includes("'data-audio-action': 'tracks'") &&
-    audioSource.includes("trackRows > 1 ? trackRows + ' tracks' : '1 track'") &&
-    audioSource.includes("'lanes'") === false,
-)
-// A re-read is a new viewer: a stale playback buffer is the bug this key stops.
-check('a re-read resets the viewer', audioSource.includes("key: 'dsh-audio-load-' + reload"))
-// The playhead is the AUDIO CLOCK's own position, not a CSS animation, so the
-// line cannot drift away from the sound.
-check(
-  'the playhead follows the AudioContext clock',
-  audioSource.includes('const elapsed = current.context.currentTime - current.startedAt') &&
-    audioSource.includes('source.start(0, start)'),
-)
-check('the two amplitude scales are both real', audioSource.includes('const DB_RANGE = 72') && audioSource.includes("dbMode ? 'dBFS' : 'linear'"))
-check(
-  'individual samples are drawn as stems once they are big enough on screen',
-  audioSource.includes('const STEM_PX_PER_SAMPLE = 3') && audioSource.includes('if (stems) {'),
-)
+{
+  const vendor = JSON.parse(readFileSync(path.join(repo, 'packages/dsh-audio/lib/vendor/VERSION.json'), 'utf8'))
+  const vendorSource = readFileSync(path.join(repo, 'packages/dsh-audio/lib/vendor/wavesurfer.min.js'), 'utf8')
+  check(
+    'the vendored WaveSurfer.js build is pinned and hash-recorded',
+    vendor.package === 'wavesurfer.js' && vendor.version === '8.1.2' && vendor.files['lib/vendor/wavesurfer.min.js'].sha256.length === 64 && vendorSource.includes('WaveSurfer') && vendorSource.includes('globalThis'),
+    true,
+  )
+  check('the vendor is loaded by a classic script, which is the build shipped', vendorSource.includes('module.exports=t()') && vendorSource.includes('e||self).WaveSurfer=t()'), true)
+}
+
 // Bytes come from the harness's own workspaceFiles remote, read in WINDOWS so a
 // file far past the single-read cap still draws - and the package ships no
 // route of its own to re-implement the path policy with. The WHOLE-FILE read is
@@ -5546,7 +5212,8 @@ check(
     audioSource.includes('workspaceFiles.readBytes(sessionId, path, {}, signal)') &&
     audioSource.includes('.readAll(') === false &&
     audioSource.includes('fetch(') === false &&
-    audioSource.includes("'/api/") === false,
+    (audioSource.match(/'\/api\//g) || []).length === 1 &&
+    audioSource.includes("WAVESURFER_ROUTE = '/api/dsh-audio/vendor/wavesurfer.js'"),
 )
 check(
   'a refused window teaches the host cap instead of truncating the read',
@@ -5762,27 +5429,10 @@ check(
   A.parseFlacInfo(flacStub, true).needsMore !== true && A.parseFlacInfo(flacStub, false).needsMore === true,
 )
 
-// ONE accent, four surfaces: the alpha is what separates the envelope from the
-// RMS core inside it, and the token path used to hand the SAME opaque colour to
-// envelope, rms, selection and selectionEdge - so the RMS core was painted in its
-// envelope's own colour (invisible), the stems were solid and the selection
-// covered the waveform. The token it read was not one the pinned line defines.
+// The pure colour helper the WaveSurfer theme path uses.
 check('a hex accent takes the alpha it is given', A.withAlpha('#4f8cff', 0.55) === 'rgba(79,140,255,0.55)')
 check('a short hex is expanded', A.withAlpha('#abc', 0.5) === 'rgba(170,187,204,0.5)')
-check(
-  'the envelope and the RMS core are different colours',
-  A.withAlpha('#4f8cff', 0.55) !== A.withAlpha('#4f8cff', 1) &&
-    audioSource.includes('envelope: withAlpha(accent, ENVELOPE_ALPHA)') &&
-    audioSource.includes('rms: withAlpha(accent, RMS_ALPHA)'),
-)
-check(
-  'every translucent surface gets its alpha',
-  audioSource.includes('selection: withAlpha(accent, SELECTION_ALPHA)') && audioSource.includes('selectionEdge: withAlpha(accent, SELECTION_EDGE_ALPHA)'),
-)
-check(
-  'the accent token is one the pinned line defines',
-  audioSource.includes("value('--dsw-alias-brand-primary', ACCENT_FALLBACK)") && audioSource.includes('--dsw-alias-state-accent') === false,
-)
+check('a non-hex token goes through CSS color-mix', A.withAlpha('rgb(79,140,255)', 0.5).includes('color-mix'))
 
 // --- the AIFF container (the format a browser will not decode for us)
 const aiffBytes = buildAiff({ rate: 44100, channels: 1, bits: 16, frames: 500 })
@@ -5971,12 +5621,6 @@ const audioNoTabMarkup = renderToStaticMarkup(h(AudioBody, { useTabInfo: () => (
 check('an address-less audio tab still renders', audioNoTabMarkup.includes('data-audio-state="loading"'))
 
 // --- the surface itself, rendered
-//
-// The loading state above is all a server render of the BODY reaches (the
-// decode runs in an effect). The viewer and the details panel are rendered
-// directly instead, on facts and a pyramid built here, so the toolbar, the
-// spacer, the canvas and the status line are all exercised as markup - which is
-// what catches a reference or a prop that only the loaded surface touches.
 const audioViewerFacts = {
   container: 'WAVE (RIFF)',
   codec: 'PCM signed 16-bit little-endian',
@@ -5992,6 +5636,42 @@ const audioViewerFacts = {
 const audioViewerPeaks = new A.PeakSet(2, 1024)
 audioViewerPeaks.push([new Float32Array(1024).fill(0.25), new Float32Array(1024).fill(-0.25)])
 audioViewerPeaks.finish()
+
+// The renderer's inputs: decoded samples win for short files, the AudioBuffer's
+// channels for a FLAC, and the level-0 peak pyramid is the fallback for a large
+// WAV - so even a file past the playback budget still reaches WaveSurfer.
+check(
+  'the renderer takes the decoded samples when they are in memory',
+  A.surferPeaks(audioViewerPeaks, [new Float32Array([0.1, -0.2])], null, 2).length === 1 &&
+    Math.abs(A.surferPeaks(audioViewerPeaks, [new Float32Array([0.1, -0.2])], null, 2)[0][1] + 0.2) < 1e-6,
+)
+check(
+  'the renderer falls back to the peak pyramid for a file past the playback budget',
+  (() => {
+    const peaks = A.surferPeaks(audioViewerPeaks, null, null, 2)
+    return peaks.length === 2 && peaks[0] instanceof Float32Array && peaks[0][0] === 0.25
+  })(),
+)
+check(
+  'the renderer takes an AudioBuffer for a FLAC',
+  (() => {
+    const buffer = { numberOfChannels: 1, sampleRate: 8000, getChannelData: () => new Float32Array([0.5, -0.5]) }
+    const peaks = A.surferPeaks(audioViewerPeaks, null, buffer, 1)
+    return peaks.length === 1 && peaks[0][0] === 0.5
+  })(),
+)
+// The WAV WaveSurfer's media backend plays is built from those samples. This is
+// a real RIFF/WAVE header and real PCM16 samples, not an opaque blob.
+{
+  const wavBytes = A.wav16Bytes([new Float32Array([0.5, -0.5, 0]), new Float32Array([0.25, -1, 0])], 8000)
+  const dv = new DataView(wavBytes.buffer)
+  const text = (at, length) => String.fromCharCode(...wavBytes.subarray(at, at + length))
+  check('the playback blob is a RIFF/WAVE file', text(0, 4) === 'RIFF' && text(8, 4) === 'WAVE' && text(36, 4) === 'data')
+  check('its fmt chunk carries the sample rate, channels and PCM tag', dv.getUint16(20, true) === 1 && dv.getUint16(22, true) === 2 && dv.getUint32(24, true) === 8000 && dv.getUint16(34, true) === 16)
+  check('its data chunk holds frames x channels x 2 bytes', dv.getUint32(40, true) === 3 * 2 * 2 && wavBytes.length === 44 + 12)
+  check('its PCM samples keep their sign and magnitude', dv.getInt16(44, true) === Math.round(0.5 * 32767) && dv.getInt16(46, true) === Math.round(0.25 * 32767) && dv.getInt16(48, true) === -16384)
+}
+
 const audioViewerMarkup = renderToStaticMarkup(
   h(A.AudioViewer, {
     facts: audioViewerFacts,
@@ -6006,27 +5686,22 @@ const audioViewerMarkup = renderToStaticMarkup(
   }),
 )
 check(
-  'the viewer renders its transport, canvas, spacer and status line',
+  'the viewer renders its transport, WaveSurfer container and status line',
   audioViewerMarkup.includes('data-audio-viewer="take 01.wav"') &&
     audioViewerMarkup.includes('data-audio-action="play"') &&
-    audioViewerMarkup.includes('data-audio-canvas="true"') &&
-    audioViewerMarkup.includes('data-audio-spacer="true"') &&
+    audioViewerMarkup.includes('data-audio-waveform="true"') &&
     audioViewerMarkup.includes('data-audio-status="true"'),
 )
+check('the viewer has no hand-drawn canvas element', audioViewerMarkup.includes('data-audio-canvas') === false && audioViewerMarkup.includes('<canvas') === false)
 check(
   'the viewer states the facts it was given',
   audioViewerMarkup.includes('data-audio-rate="8000"') &&
     audioViewerMarkup.includes('8000 Hz') &&
     audioViewerMarkup.includes('2 ch') &&
     audioViewerMarkup.includes('16-bit') &&
-    audioViewerMarkup.includes('0:00.128') &&
-    audioViewerMarkup.includes('WAV'),
+    audioViewerMarkup.includes('0:00.128'),
 )
-check(
-  'the spacer carries the file\'s own width at this zoom, and the canvas does not',
-  audioViewerMarkup.includes('data-audio-spacer="true"') && audioViewerMarkup.includes('width:') && audioViewerMarkup.includes('data-audio-canvas="true"'),
-)
-check('the scale toggle shows which scale is on', audioViewerMarkup.includes('>linear<') && audioViewerMarkup.includes('data-audio-action="scale"'))
+check('the zoom toolbar offers in, out and fit', audioViewerMarkup.includes('data-audio-action="zoom-in"') && audioViewerMarkup.includes('data-audio-action="zoom-out"') && audioViewerMarkup.includes('data-audio-action="fit"'))
 const audioViewerInfoMarkup = renderToStaticMarkup(
   h(A.InfoPanel, { facts: audioViewerFacts, size: 4124, source: 'this package', levels: '256 samples/bucket \u2192 1024 samples/bucket' }),
 )
@@ -6133,7 +5808,13 @@ check('the panel list is asked for the row above Plugins', audioSource.includes(
 check('the seat opens the dialog on mount and can reopen it', audioSource.includes("'data-media-action': 'open-panel'") && audioSource.includes('[hasModal, version])') && audioSource.includes('modalsRef.current = modals'))
 check('the column is handed back only when it is still this package\u2019s', audioSource.includes('if (active !== PANEL_ID) return'))
 check('...and never to a panel that has gone', audioSource.includes('layout.selectPanel(panelBeforeAudio)') && audioSource.includes('layout.selectPanel(null)'))
-check('the panel keeps the package client-only', audioSource.includes('fetch(') === false && audioSource.includes("'/api/") === false)
+check(
+  'the panel stays client-only apart from the one vendored-library route',
+  audioSource.includes('fetch(') === false &&
+    audioSource.includes('.readAll(') === false &&
+    (audioSource.match(/'\/api\//g) || []).length === 1 &&
+    audioSource.includes("WAVESURFER_ROUTE = '/api/dsh-audio/vendor/wavesurfer.js'"),
+)
 check(
   'the stylesheet carries the row and the panel\u2019s own dress',
   audioCss.includes('.dsa-groupHead{') && audioCss.includes('.dsa-panelGlyph{') && audioCss.includes('.dsa-mediaBar{'),
@@ -6242,120 +5923,6 @@ check(
   activate({ 's-archived': { id: 's-archived', retainedBy: { mainView: 0 } } })
   check('...and with nothing retained it answers no session rather than guessing', A.sessionIdFor({}), '')
 }
-
-// ---------------------------------------------------------------- dsh-docker
-// The container tab. DockerSurface is exported BECAUSE it renders from a model
-// it is handed: every state a host can put this panel in - no CLI, a sleeping
-// engine, an engine with containers and images, a row being confirmed for
-// removal, an open drawer - is rendered here without a route, an engine or a
-// browser. What the LIVE tab does (the poll, the calls, the token) is source-
-// pinned at the end of this block.
-const dockerBundle = loadBundle('packages/dsh-docker/lib/client.js', {})
-const D = dockerBundle.exports.__internals
-check('docker bundle id', dockerBundle.id, 'dsh-docker')
-check('docker inject', JSON.stringify(dockerBundle.exports.inject), '["slots","sidebarRightTabs"]')
-const dockerCssTag = dockerBundle.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-docker/docker.css').pop()
-const dockerCss = dockerCssTag ? dockerCssTag.textContent : ''
-check('docker stylesheet injected', dockerCss.includes('.ddk-root{') && dockerCss.includes('.ddk-drawer{'))
-const dockerTypes = []
-dockerBundle.exports.apply({
-  sidebarRightTabs: { register: (type) => (dockerTypes.push(type), () => {}) },
-  slots: { inject: (name, fn) => fn(), register: () => () => {} },
-  effect: (fn) => fn(),
-  logger: { debug() {}, warn() {} },
-})
-check('docker registers one page type', dockerTypes.length === 1 && dockerTypes[0].kind, 'docker')
-check('...with a guide entry after History', dockerTypes[0].guide[0].order, 40)
-check('...and no file pattern', dockerTypes[0].patterns === undefined, true)
-const dockerNoop = {
-  onRefresh: () => {},
-  onDisk: () => {},
-  onStart: () => {},
-  onFilter: () => {},
-  onSelect: () => {},
-  onCloseDrawer: () => {},
-  onAskRemove: () => {},
-  onCancelRemove: () => {},
-  onAction: () => {},
-  onPullForm: () => {},
-  onRunForm: () => {},
-  onCloseForm: () => {},
-  onPull: () => {},
-  onRun: () => {},
-}
-const dockerModel = (patch) => ({
-  view: 'ready',
-  state: { ok: true, code: 'OK', daemon: 'up', engine: { cli: 'docker', serverVersion: '25.0.3', context: 'default' }, counts: { containers: 2, running: 1, images: 2 }, containers: [], images: [], disk: null, errors: {} },
-  containers: [],
-  images: [],
-  selected: null,
-  drawer: null,
-  confirm: null,
-  busy: false,
-  notice: '',
-  error: '',
-  filter: '',
-  form: null,
-  formImage: '',
-  ...patch,
-})
-const dockerContainers = [
-  { id: 'a1b2c3d4e5f6a1b2', name: 'web', image: 'nginx:1.27', state: 'running', running: true, ports: '0.0.0.0:8080->80/tcp', status: 'Up 2 hours', created: '', networks: 'bridge', mounts: '', size: '' },
-  { id: 'b2c3d4e5f6a1b2c3', name: 'db', image: 'postgres:16', state: 'exited', running: false, ports: '5432/tcp', status: 'Exited (0)', created: '', networks: 'bridge', mounts: '', size: '' },
-]
-const dockerImages = [
-  { id: 'sha256:' + 'c'.repeat(64), repository: 'nginx', tag: '1.27', ref: 'nginx:1.27', digest: '', size: '192MB', created: '2 weeks ago', containers: '1' },
-  { id: 'sha256:' + 'd'.repeat(64), repository: '<none>', tag: '<none>', ref: 'dddddddddddd', digest: '', size: '7MB', created: '2 weeks ago', containers: '0' },
-]
-const dockerSurface = (model) => renderToStaticMarkup(h(D.DockerSurface, { model: dockerModel(model), actions: dockerNoop }))
-const dockerLoading = dockerSurface({ view: 'loading' })
-check('docker: the loading state is a sentence', dockerLoading.includes('Asking the engine'), true)
-const dockerAbsent = dockerSurface({ view: 'absent', state: { ok: false, code: 'NO_CLI', message: 'This machine has no docker or podman CLI on PATH.' } })
-check('docker: no CLI says so', dockerAbsent.includes('No docker or podman CLI') && dockerAbsent.includes('data-docker-state="absent"'), true)
-const dockerDown = dockerSurface({ view: 'down', state: { ok: false, code: 'ENGINE_DOWN', message: 'The docker engine is not answering.', startable: { kind: 'app', label: 'Docker Desktop', hint: '' } } })
-check('docker: a sleeping engine offers the start button', dockerDown.includes('Start Docker Desktop') && dockerDown.includes('data-docker-action="start-engine"'), true)
-const dockerHint = dockerSurface({ view: 'down', state: { ok: false, code: 'ENGINE_DOWN', message: 'The docker engine is not answering.', startable: { kind: '', label: '', hint: 'Start the engine yourself: sudo systemctl start docker' } } })
-check('docker: an engine it cannot start gives the command instead', dockerHint.includes('systemctl start docker') && dockerHint.includes('data-docker-action="start-engine"') === false, true)
-const dockerReady = dockerSurface({ containers: dockerContainers, images: dockerImages })
-check('docker: the ready tab lists containers and images', dockerReady.includes('data-docker-row="container"') && dockerReady.includes('data-docker-row="image"') && dockerReady.includes('nginx:1.27'), true)
-check('docker: the engine line carries version and context', dockerReady.includes('docker 25.0.3') && dockerReady.includes('context default'), true)
-check('docker: the counts are the running/total pair', dockerReady.includes('1/2 up') && dockerReady.includes('2 images'), true)
-check('docker: a running container offers stop, a stopped one start', dockerReady.includes('data-docker-action="stop"') && dockerReady.includes('data-docker-action="start"'), true)
-const dockerEmpty = dockerSurface({ view: 'ready' })
-check('docker: an empty engine explains the two ways in', dockerEmpty.includes('No containers.') && dockerEmpty.includes('No images.'), true)
-const dockerConfirm = dockerSurface({ containers: dockerContainers, images: dockerImages, confirm: { kind: 'container', id: dockerContainers[0].id } })
-check('docker: a removal asks first, in the row', dockerConfirm.includes('Remove it') && dockerConfirm.includes('Keep') && dockerConfirm.includes('data-docker-action="confirm-remove"'), true)
-const dockerOpen = dockerSurface({
-  ...{
-    containers: dockerContainers,
-    images: dockerImages,
-    selected: { kind: 'container', id: dockerContainers[0].id },
-    drawer: {
-      kind: 'container',
-      id: dockerContainers[0].id,
-      phase: 'ready',
-      facts: { kind: 'container', id: dockerContainers[0].id, name: 'web', image: 'nginx:1.27', status: 'running', running: true, exitCode: 0, startedAt: '2026-01-01', finishedAt: '', cmd: ['nginx'], entrypoint: [], envCount: 2, restart: 'unless-stopped', networkMode: 'bridge', networks: ['bridge'], ports: ['8080 -> 80/tcp'], mounts: [] },
-      logs: 'line one\nline two',
-      error: '',
-    },
-  },
-})
-check('docker: an open row draws its facts and its logs', dockerOpen.includes('data-docker-drawer="container"') && dockerOpen.includes('unless-stopped') && dockerOpen.includes('line one'), true)
-const dockerFilter = dockerSurface({ containers: dockerContainers, images: dockerImages, filter: 'web' })
-check('docker: the filter narrows the rows and says so', dockerFilter.includes('Showing 1 of 2 containers') && dockerFilter.includes('data-docker-row="container"'), true)
-check('docker: the filter hides the rows it does not match', dockerFilter.includes('>db<'), false)
-const dockerForm = dockerSurface({ containers: dockerContainers, images: dockerImages, form: 'run' })
-check('docker: starting an image is a form', dockerForm.includes('data-docker-form="run"') && dockerForm.includes('data-docker-action="run"'), true)
-check('docker: the title is Docker', renderToStaticMarkup(h(D.DockerTitle, {})), '<span>Docker</span>')
-// The LIVE tab: a request is applied only while it is the newest, and the poll
-// stops when the document is hidden or the tab is gone. Both are the bug a
-// container tab invites - a slow ps overwriting a fresh start, and a hidden
-// pane spawning a docker process every five seconds.
-const dockerSource = readFileSync(path.join(repo, 'packages/dsh-docker/lib/client.js'), 'utf8')
-check('docker: every answer is applied under a token', dockerSource.includes('token.current += 1') && dockerSource.includes('mine === token.current'), true)
-check('docker: the poll stops when the document is hidden', dockerSource.includes("document.visibilityState !== 'hidden'") && dockerSource.includes('visible.current === false'), true)
-check('docker: the poll is cleared on unmount', dockerSource.includes('clearInterval(timer)'), true)
-check('docker: the removal sends the id as confirm', dockerSource.includes('confirm: confirmId'), true)
 
 // ----------------------------------------------------------- dsh-ui-state
 // The pack's durable UI state (alpha.1). Its Node half DECLARES the row's own
@@ -7213,4 +6780,3 @@ if (coreThemeBundle === null) {
 console.log('')
 console.log(failures === 0 ? 'all client-bundle checks passed' : failures + ' check(s) FAILED')
 process.exitCode = failures === 0 ? 0 : 1
-

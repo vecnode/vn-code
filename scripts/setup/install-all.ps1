@@ -496,7 +496,7 @@ function Install-To-Profile {
     # own Files tab, so this pack no longer contributes one. A profile still
     # listing a retired name would keep its bundle and patch layer mounted next
     # to the current one, so drop it before adding.
-    $legacyNames = @('dsh-focus', 'dsh-files')
+    $legacyNames = @('dsh-focus', 'dsh-files', 'dsh-proto-lab')
     foreach ($legacy in $legacyNames) {
         if ($installed -contains $legacy) {
             Write-Host "  - removing retired bundle '$legacy' ..."

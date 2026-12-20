@@ -219,15 +219,11 @@ window.__ModuleLoader__.load({
 .dsa-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsa-chip{flex:none;display:inline-flex;align-items:center;padding:0 6px;height:18px;border-radius:5px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14))}
 .dsa-ver{flex:none;white-space:nowrap;opacity:.75}
-/* The pane: the scroll viewport and the pan surface. Nothing here is ever
-   transformed - the SPACER below carries the zoom as a real layout width. */
-.dsa-scroll{flex:1;min-height:0;overflow:auto;position:relative;box-sizing:border-box;background:var(--dsw-alias-bg-l1,rgba(127,127,127,.055));overscroll-behavior:contain}
-.dsa-scroll:focus{outline:none}
-.dsa-scroll:focus-visible{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#4f8cff)}
-/* The file's real width at this zoom. The canvas is STICKY against it, so the
-   canvas is never wider than the pane while the scroll range stays the file's. */
-.dsa-spacerBox{position:relative}
-.dsa-canvas{position:sticky;left:0;top:0;display:block;touch-action:none;cursor:crosshair}
+/* WaveSurfer's own scroll container and canvas live inside here; the pane only
+   gives it the remaining height and the page background. */
+.dsa-surferWrap{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;background:var(--dsw-alias-bg-l1,rgba(127,127,127,.055));padding:8px 10px}
+.dsa-surfer{flex:1;min-height:0;min-width:0;width:100%;display:flex;flex-direction:column}
+.dsa-surferError{flex:none;padding:6px 12px;color:var(--dsw-alias-state-error-primary,#d3382c);font-size:11.5px;border-top:.5px solid var(--dsw-alias-border-l3,rgba(127,127,127,.18))}
 .dsa-status{flex:none;display:flex;align-items:center;gap:12px;box-sizing:border-box;height:24px;padding:0 12px;border-top:.5px solid var(--dsw-alias-border-l3,rgba(127,127,127,.18));font-size:11.5px;color:var(--dsw-alias-label-tertiary,#999);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
 .dsa-statusSel{color:var(--dsw-alias-label-secondary,#666)}
 .dsa-statusHint{margin-left:auto;opacity:.8}
@@ -1976,68 +1972,20 @@ function tabInfoNow(props) {
     }
 
     // =====================================================================
-    // 12. The waveform canvas
+    // 12. The waveform, drawn by WaveSurfer.js (vendored)
+    //
+    // The decoder above produces facts, a PeakSet and (inside the playback
+    // budget) the samples themselves. The DRAWING is not this package's code
+    // any more: WaveSurfer.js renders the waveform, owns the canvas, the zoom
+    // and the playhead, and handles seeking and playback. This file only feeds
+    // it peaks and, when the file fits the playback budget, a 16-bit WAV blob
+    // encoded from the decoded samples. Larger files still get a waveform from
+    // the peak pyramid; WaveSurfer simply has no audio to play for them.
     // =====================================================================
-    /**
-     * The palette the canvas paints with when the app's own tokens cannot be
-     * read (no `getComputedStyle`, an unmounted canvas, a token the theme does
-     * not define). Chosen to read on a light AND a dark page.
-     */
-    /**
-     * ONE accent, and the alphas of the surfaces that sit ON the waveform.
-     *
-     * The alpha is what separates them: the envelope is the accent at 55%, the
-     * RMS core inside it is the accent solid, the selection wash is 16% and its
-     * edge 50%. Both paths below derive all four from that one accent, so a token
-     * the theme cannot hand over changes the SHADE and nothing else - which is
-     * the bug this shape exists to prevent. The token path used to read a name
-     * the pinned line does not define and hand the same opaque colour to every
-     * one of the four, so the RMS core was painted in its envelope's own colour
-     * (invisible), the stems were solid and the selection covered the waveform.
-     */
-    const ACCENT_FALLBACK = '#4f8cff'
-    const ENVELOPE_ALPHA = 0.55
-    const RMS_ALPHA = 1
-    const SELECTION_ALPHA = 0.16
-    const SELECTION_EDGE_ALPHA = 0.5
+    /** The vendored library is served by this package's own host half. */
+    const WAVESURFER_ROUTE = '/api/dsh-audio/vendor/wavesurfer.js'
 
-    /**
-     * Whether a canvas takes this colour, asked ONCE and remembered.
-     *
-     * It has to be asked rather than assumed: a canvas ignores a `fillStyle` it
-     * cannot parse and KEEPS THE PREVIOUS ONE, so an unparsed colour paints the
-     * wrong thing (the hairline, the track wash) rather than a wrong shade.
-     */
-    let canvasTakesCache = null
-    function canvasTakes(colour) {
-      if (canvasTakesCache !== null) return canvasTakesCache
-      canvasTakesCache = false
-      try {
-        if (typeof document === 'undefined' || typeof document.createElement !== 'function') return false
-        const canvas = document.createElement('canvas')
-        canvas.width = 1
-        canvas.height = 1
-        const context = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
-        if (!context) return false
-        context.fillStyle = '#010203'
-        context.fillStyle = colour
-        canvasTakesCache = context.fillStyle !== '#010203'
-      } catch (err) {
-        canvasTakesCache = false
-      }
-      return canvasTakesCache
-    }
-
-    /**
-     * A colour with an alpha applied to it.
-     *
-     * The theme's accent token is OPAQUE, so every surface that is meant to sit
-     * over the waveform needs its alpha put on here. A hex token (the shape the
-     * harness's colours take) is parsed directly; anything else goes through CSS
-     * `color-mix`, which is tested first because the substitute for an unparsed
-     * canvas colour is a wrong colour, not a weaker one. A browser with neither
-     * gets the solid accent, which is still visible - only its alpha is lost.
-     */
+    /** A hex accent with an alpha applied, or a CSS color-mix for any other token. */
     function withAlpha(colour, alpha) {
       const text = String(colour).trim()
       const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text)
@@ -2059,44 +2007,123 @@ function tabInfoNow(props) {
           ')'
         )
       }
-      const mixed = 'color-mix(in srgb, ' + text + ' ' + Math.round(alpha * 100) + '%, transparent)'
-      return canvasTakes(mixed) ? mixed : text
+      return 'color-mix(in srgb, ' + text + ' ' + Math.round(alpha * 100) + '%, transparent)'
     }
 
-    /** The palette of last resort: the same accent, the same alphas. */
-    const FALLBACK_PALETTE = {
-      track: 'rgba(127,127,127,.05)',
-      hairline: 'rgba(127,127,127,.22)',
-      text: '#8a8a8a',
-      textStrong: '#5a5a5a',
-      envelope: withAlpha(ACCENT_FALLBACK, ENVELOPE_ALPHA),
-      rms: withAlpha(ACCENT_FALLBACK, RMS_ALPHA),
-      playhead: '#e5484d',
-      selection: withAlpha(ACCENT_FALLBACK, SELECTION_ALPHA),
-      selectionEdge: withAlpha(ACCENT_FALLBACK, SELECTION_EDGE_ALPHA),
+    /** One load of the classic UMD build, shared by every audio tab. */
+    let waveSurferLoading = null
+    function loadWaveSurfer() {
+      if (typeof window !== 'undefined' && window.WaveSurfer) return Promise.resolve(window.WaveSurfer)
+      if (waveSurferLoading !== null) return waveSurferLoading
+      waveSurferLoading = new Promise((resolve, reject) => {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+          reject(new Error('this page has no document to load WaveSurfer.js into'))
+          return
+        }
+        const script = document.createElement('script')
+        script.src = WAVESURFER_ROUTE
+        script.async = true
+        script.dataset.dshAudioWavesurfer = 'true'
+        script.addEventListener('load', () => {
+          if (window.WaveSurfer) resolve(window.WaveSurfer)
+          else reject(new Error('WaveSurfer.js loaded but exposed no window.WaveSurfer'))
+        })
+        script.addEventListener('error', () => reject(new Error('WaveSurfer.js could not be loaded from ' + WAVESURFER_ROUTE)))
+        const parent = document.head || document.body || document.documentElement
+        if (!parent || typeof parent.appendChild !== 'function') {
+          reject(new Error('this page has nowhere to put the WaveSurfer.js script'))
+          return
+        }
+        parent.appendChild(script)
+      })
+      waveSurferLoading.catch(() => {
+        waveSurferLoading = null
+      })
+      return waveSurferLoading
     }
 
-    /** The palette the canvas paints with, read off the app's own tokens. */
-    function canvasPalette(element) {
-      const fallback = FALLBACK_PALETTE
+    /**
+     * The peaks WaveSurfer draws: the decoded samples when they are in memory,
+     * else the FLAC AudioBuffer's channels, else the level-0 peak pyramid as
+     * magnitudes (WaveSurfer draws symmetric bars around zero).
+     */
+    function surferPeaks(peaks, samples, buffer, channels) {
+      if (samples !== null && samples !== undefined && samples.length > 0) return samples
+      if (buffer !== null && buffer !== undefined && typeof buffer.getChannelData === 'function' && buffer.numberOfChannels > 0) {
+        const out = []
+        for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) out.push(buffer.getChannelData(channel))
+        return out
+      }
+      const out = []
+      const level = peaks !== null && peaks !== undefined && Array.isArray(peaks.levels) && peaks.levels.length > 0 ? peaks.levels[0] : null
+      if (level !== null) {
+        for (let channel = 0; channel < Math.max(1, channels); channel += 1) {
+          const index = Math.min(channel, level.mins.length - 1)
+          const count = level.count
+          const arr = new Float32Array(Math.max(1, count))
+          const mins = level.mins[index]
+          const maxs = level.maxs[index]
+          for (let bucket = 0; bucket < count; bucket += 1) arr[bucket] = Math.max(Math.abs(mins[bucket]), Math.abs(maxs[bucket]))
+          out.push(arr)
+        }
+      }
+      if (out.length === 0) out.push(new Float32Array([0]))
+      return out
+    }
+
+    /** A PCM16 WAV of the decoded channels, so WaveSurfer can play what we decoded. */
+    function wav16Bytes(channels, sampleRate) {
+      const count = channels.length === 0 ? 1 : channels.length
+      const frames = channels.length === 0 ? 0 : channels[0].length
+      const bytes = new Uint8Array(44 + frames * count * 2)
+      const view = new DataView(bytes.buffer)
+      const text = (offset, value) => {
+        for (let index = 0; index < value.length; index += 1) bytes[offset + index] = value.charCodeAt(index)
+      }
+      text(0, 'RIFF')
+      view.setUint32(4, 36 + frames * count * 2, true)
+      text(8, 'WAVE')
+      text(12, 'fmt ')
+      view.setUint32(16, 16, true)
+      view.setUint16(20, 1, true)
+      view.setUint16(22, count, true)
+      view.setUint32(24, sampleRate, true)
+      view.setUint32(28, sampleRate * count * 2, true)
+      view.setUint16(32, count * 2, true)
+      view.setUint16(34, 16, true)
+      text(36, 'data')
+      view.setUint32(40, frames * count * 2, true)
+      let at = 44
+      for (let frame = 0; frame < frames; frame += 1) {
+        for (let channel = 0; channel < count; channel += 1) {
+          const source = channels[channel] || channels[0]
+          const value = Math.max(-1, Math.min(1, source ? source[frame] : 0))
+          view.setInt16(at, Math.round(value < 0 ? value * 32768 : value * 32767), true)
+          at += 2
+        }
+      }
+      return bytes
+    }
+
+    /** The accent the app is wearing, read off the tab's own element. */
+    function wavePalette(element) {
+      const fallback = { wave: 'rgba(79,140,255,.55)', progress: '#4f8cff', cursor: '#e5484d' }
       if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function' || !element) return fallback
       try {
         const styles = window.getComputedStyle(element)
         const value = (name, otherwise) => {
-          const raw = styles.getPropertyValue(name)
-          return raw === undefined || raw.trim() === '' ? otherwise : raw.trim()
+          try {
+            const raw = styles.getPropertyValue(name)
+            return raw === undefined || raw.trim() === '' ? otherwise : raw.trim()
+          } catch (err) {
+            return otherwise
+          }
         }
-        const accent = value('--dsw-alias-brand-primary', ACCENT_FALLBACK)
+        const accent = value('--dsw-alias-brand-primary', '#4f8cff')
         return {
-          track: value('--dsw-alias-bg-layer-1', fallback.track),
-          hairline: value('--dsw-alias-border-l3', fallback.hairline),
-          text: value('--dsw-alias-label-tertiary', fallback.text),
-          textStrong: value('--dsw-alias-label-secondary', fallback.textStrong),
-          envelope: withAlpha(accent, ENVELOPE_ALPHA),
-          rms: withAlpha(accent, RMS_ALPHA),
-          playhead: value('--dsw-alias-state-error-primary', fallback.playhead),
-          selection: withAlpha(accent, SELECTION_ALPHA),
-          selectionEdge: withAlpha(accent, SELECTION_EDGE_ALPHA),
+          wave: withAlpha(accent, 0.55),
+          progress: accent,
+          cursor: value('--dsw-alias-state-error-primary', '#e5484d'),
         }
       } catch (err) {
         return fallback
@@ -2106,1013 +2133,240 @@ function tabInfoNow(props) {
     /**
      * The waveform viewer.
      *
-     * One rule shapes the whole component: the ZOOM IS A LAYOUT WIDTH. The
-     * scrollable spacer is the file's duration times the pixels-per-second, so
-     * panning is the pane's own `scrollLeft` and everything the browser already
-     * does keeps working; the canvas that paints the waveform is VIEWPORT-SIZED
-     * and sticky at the pane's left edge, because a canvas cannot be hundreds of
-     * thousands of pixels wide. A zoom therefore changes the spacer's width and
-     * repaints the window onto it - never a CSS transform, which would scale
-     * into a clipped box with no scrollable area.
+     * Rendering, zoom, seeking and the playhead are WaveSurfer's. What stays
+     * here is the package's own data: the facts parsed from the container and
+     * the small toolbar a reader uses to zoom, seek and read the time.
      */
     function AudioViewer(props) {
       const { facts, peaks, samples, buffer, size, source, name, path, onReload } = props
-      const scrollRef = useRef(null)
-      const canvasRef = useRef(null)
-      const drawRef = useRef(null)
-      const wheelHandler = useRef(null)
-      const dragRef = useRef(null)
-      const playRef = useRef(null)
-      /**
-       * The zoom the LAYOUT is actually at, written synchronously by every move.
-       * A trackpad pinch arrives as a STREAM of wheel events that can all land
-       * before React re-renders, so a handler reading the `pxPerSecond` state
-       * would compute every step from the same base and the gesture would
-       * under-zoom badly. The wheel and ladder handlers read this instead.
-       */
-      const ppsRef = useRef(MIN_PPS)
-      const [pxPerSecond, setPxPerSecond] = useState(MIN_PPS)
-      const [fit, setFit] = useState(true)
-      const [dbMode, setDbMode] = useState(false)
-      const [gain, setGain] = useState(1)
-      const [shownTracks, setShownTracks] = useState(facts.channels)
-      const [trackHeight, setTrackHeight] = useState(TRACK_H)
-      const [selection, setSelection] = useState(null)
-      const [pointer, setPointer] = useState(null)
-      const [playhead, setPlayhead] = useState(0)
+      const containerRef = useRef(null)
+      const wsRef = useRef(null)
+      const zoomRef = useRef(0)
+      const [ready, setReady] = useState(false)
+      const [problem, setProblem] = useState('')
       const [playing, setPlaying] = useState(false)
+      const [currentTime, setCurrentTime] = useState(0)
+      const [duration, setDuration] = useState(facts.duration > 0 ? facts.duration : 0)
+      const [zoom, setZoom] = useState(0)
       const [showInfo, setShowInfo] = useState(false)
-      const [themeTick, setThemeTick] = useState(0)
 
-      const duration = facts.duration > 0 ? facts.duration : 0
       const channels = facts.channels
-      /** How many TRACKS are drawn: one row per channel, all of them by default. */
-      const trackRows = Math.max(1, Math.min(shownTracks, channels))
-      const trackStride = trackHeight + TRACK_GAP
-      const contentHeight = RULER_H + trackRows * trackStride
-      /**
-       * The zoom's own ceiling is the FILE's: a browser will not lay out an
-       * element wider than ~33.5 M px, so the top rung is whatever keeps the
-       * whole file inside that, and "individual samples" is what it leaves for
-       * a short file.
-       */
-      const maxPps = Math.max(MIN_PPS, Math.min(MAX_PPS, duration > 0 ? MAX_CONTENT_PX / duration : MAX_PPS))
-      const totalPx = Math.max(1, Math.round(duration * pxPerSecond))
-      const contentWidth = GUTTER + totalPx
+      const canPlay = samples !== null && samples !== undefined ? true : buffer !== null && buffer !== undefined
 
-      const paletteRef = useRef(FALLBACK_PALETTE)
-      const palette = paletteRef.current
-      const canPlay = buffer !== null && buffer !== undefined ? true : samples !== null && samples !== undefined
-
-      /**
-       * The palette is read AFTER mount: at the first render the canvas does not
-       * exist yet, so a `useMemo` over a null ref would freeze the fallback
-       * colours for the tab's whole life.
-       */
-      useEffect(() => {
-        paletteRef.current = canvasPalette(canvasRef.current)
-        if (drawRef.current) drawRef.current()
-      }, [themeTick])
-
-      // The app's own theme switch (and this package's palettes) repaint.
-      useEffect(() => {
-        if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return undefined
-        const observer = new MutationObserver(() => setThemeTick((tick) => tick + 1))
-        observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'class', 'style'] })
-        return () => observer.disconnect()
-      }, [])
-
-      /** The visible width of the pane, which is the canvas's own width. */
-      const paneWidth = useCallback(() => {
-        const scroller = scrollRef.current
-        return scroller ? Math.max(80, scroller.clientWidth) : 600
-      }, [])
-
-      /** Pixels per second that shows the whole file in the pane. */
-      const fitPps = useCallback(() => {
-        const width = paneWidth() - GUTTER - FIT_PADDING * 2
-        if (!(duration > 0)) return MIN_PPS
-        return Math.min(maxPps, Math.max(MIN_PPS, width / duration))
-      }, [duration, maxPps, paneWidth])
-
-      /**
-       * Paint the window of the file the pane is looking at.
-       *
-       * Everything here reads refs and the current props rather than relying on
-       * a render, because this runs on every scroll frame.
-       */
-      const draw = useCallback(() => {
-        const canvas = canvasRef.current
-        const scroller = scrollRef.current
-        if (!canvas || !scroller) return
-        const context = canvas.getContext('2d')
-        if (!context) return
-        const cssWidth = Math.max(80, scroller.clientWidth)
-        const cssHeight = contentHeight
-        const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1)
-        if (canvas.width !== Math.round(cssWidth * dpr) || canvas.height !== Math.round(cssHeight * dpr)) {
-          canvas.width = Math.max(1, Math.round(cssWidth * dpr))
-          canvas.height = Math.max(1, Math.round(cssHeight * dpr))
+      const togglePlay = useCallback(() => {
+        const ws = wsRef.current
+        if (!ws) return
+        if (ws.isPlaying()) {
+          ws.pause()
+          return
         }
-        if (canvas.style.width !== cssWidth + 'px') canvas.style.width = cssWidth + 'px'
-        if (canvas.style.height !== cssHeight + 'px') canvas.style.height = cssHeight + 'px'
-        const scrollLeft = scroller.scrollLeft
-        context.setTransform(dpr, 0, 0, dpr, 0, 0)
-        context.clearRect(0, 0, cssWidth, cssHeight)
-        // The track beds, so an empty stretch reads as a track and not as a
-        // hole. Every track is a ROW of its own, all the way across: a file
-        // with eight channels shows eight rows, not eight overlays.
-        context.fillStyle = palette.track
-        for (let track = 0; track < trackRows; track += 1) {
-          context.fillRect(GUTTER, RULER_H + track * trackStride, cssWidth - GUTTER, trackHeight)
-        }
-        context.fillStyle = palette.track
-        context.fillRect(0, 0, cssWidth, RULER_H)
-
-        const samplesPerPixel = pxPerSecond > 0 ? facts.sampleRate / pxPerSecond : 1
-        const level = pickLevel(peaks, samplesPerPixel)
-        const pxPerSample = pxPerSecond / Math.max(1, facts.sampleRate)
-        const stems = samples !== null && samples !== undefined && pxPerSample >= STEM_PX_PER_SAMPLE
-
-        /** The top of one track's row. */
-        const trackTop = (track) => RULER_H + track * trackStride
-        /** Content x for a time, and back. */
-        const xOf = (time) => GUTTER + time * pxPerSecond
-        const timeOf = (canvasX) => (canvasX + scrollLeft - GUTTER) / pxPerSecond
-
-        // The selection, under the waveform.
-        if (selection !== null) {
-          const from = Math.min(selection.from, selection.to)
-          const to = Math.max(selection.from, selection.to)
-          const left = Math.max(GUTTER, xOf(from) - scrollLeft)
-          const right = Math.min(cssWidth, xOf(to) - scrollLeft)
-          if (right > left) {
-            context.save()
-            context.globalAlpha = 0.16
-            context.fillStyle = palette.selection
-            context.fillRect(left, RULER_H, right - left, cssHeight - RULER_H)
-            context.restore()
-            context.fillStyle = palette.selectionEdge
-            context.globalAlpha = 0.5
-            context.fillRect(left, RULER_H, 1, cssHeight - RULER_H)
-            context.fillRect(right - 1, RULER_H, 1, cssHeight - RULER_H)
-            context.globalAlpha = 1
-          }
-        }
-
-        // The waveform, column by column. A device column is one CSS pixel at
-        // dpr 1 and half of one at dpr 2, so the envelope is as fine as the
-        // screen rather than as fine as the CSS layout.
-        const columnStep = 1 / dpr
-        for (let track = 0; track < trackRows; track += 1) {
-          const top = trackTop(track)
-          const centre = top + trackHeight / 2
-          const halfHeight = (trackHeight / 2) * 0.94
-          // Zero line.
-          context.fillStyle = palette.hairline
-          context.fillRect(GUTTER, Math.round(centre), cssWidth - GUTTER, 1)
-          if (stems) {
-            // Few enough samples on screen to draw them individually: a stem
-            // per sample and a line through the peaks, which is what a sample
-            // view is for.
-            const fromTime = Math.max(0, timeOf(GUTTER))
-            const toTime = Math.min(duration, timeOf(cssWidth))
-            const firstFrame = Math.max(0, Math.floor(fromTime * facts.sampleRate))
-            const lastFrame = Math.min(samples[track].length - 1, Math.ceil(toTime * facts.sampleRate))
-            const amplitudeY = (value) => {
-              const scaled = Math.max(-1, Math.min(1, value * gain))
-              return centre - (dbMode ? Math.sign(scaled) * Math.min(1, dbMagnitude(scaled)) : scaled) * halfHeight
-            }
-            context.strokeStyle = palette.envelope
-            context.lineWidth = 1
-            context.beginPath()
-            for (let frame = firstFrame; frame <= lastFrame; frame += 1) {
-              const x = xOf(frame / facts.sampleRate) - scrollLeft
-              if (x < GUTTER - 1) continue
-              if (x > cssWidth + 1) break
-              const value = samples[track][frame]
-              const y = amplitudeY(value)
-              context.moveTo(Math.round(x) + 0.5, centre)
-              context.lineTo(Math.round(x) + 0.5, y)
-            }
-            context.stroke()
-            context.beginPath()
-            for (let frame = firstFrame; frame <= lastFrame; frame += 1) {
-              const x = xOf(frame / facts.sampleRate) - scrollLeft
-              if (x < GUTTER - 1) continue
-              if (x > cssWidth + 1) break
-              const y = amplitudeY(samples[track][frame])
-              if (frame === firstFrame) context.moveTo(x, y)
-              else context.lineTo(x, y)
-            }
-            context.stroke()
-            continue
-          }
-          for (let x = GUTTER; x < cssWidth; x += columnStep) {
-            const fromFrame = Math.max(0, timeOf(x) * facts.sampleRate)
-            const toFrame = Math.max(fromFrame + 1e-6, timeOf(x + columnStep) * facts.sampleRate)
-            const envelope = columnEnvelope(level, Math.min(track, level.mins.length - 1), fromFrame, toFrame)
-            if (envelope === null) continue
-            const topY = amplitudeToY(envelope.max, centre, halfHeight, dbMode, gain)
-            const bottomY = amplitudeToY(envelope.min, centre, halfHeight, dbMode, gain)
-            context.fillStyle = palette.envelope
-            context.fillRect(x, Math.min(topY, bottomY), columnStep, Math.max(1, Math.abs(bottomY - topY)))
-            const rmsTop = amplitudeToY(envelope.rms, centre, halfHeight, dbMode, gain)
-            const rmsBottom = amplitudeToY(-envelope.rms, centre, halfHeight, dbMode, gain)
-            context.fillStyle = palette.rms
-            context.fillRect(x, Math.min(rmsTop, rmsBottom), columnStep, Math.max(1, Math.abs(rmsBottom - rmsTop)))
-          }
-        }
-
-        // The time ruler: 1-2-5 steps, labels MEASURED so they never collide.
-        const step = tickStepFor(pxPerSecond, 64)
-        const decimals = tickDecimals(step)
-        const first = Math.max(0, Math.floor(timeOf(GUTTER) / step) * step)
-        const last = Math.min(duration, timeOf(cssWidth))
-        context.font = '10px ui-monospace, Consolas, monospace'
-        context.textBaseline = 'middle'
-        let previousRight = -Infinity
-        for (let time = first; time <= last + step; time += step) {
-          const x = xOf(time) - scrollLeft
-          if (x < GUTTER - 0.5 || x > cssWidth) continue
-          const major = Math.abs(time / (step * 5) - Math.round(time / (step * 5))) < 1e-6
-          context.fillStyle = palette.hairline
-          context.fillRect(Math.round(x), major ? RULER_H - 9 : RULER_H - 5, 1, major ? 9 : 5)
-          const label = formatTime(time, decimals)
-          const width = context.measureText(label).width
-          if (x + 3 + width > previousRight + 6 || x < previousRight) {
-            context.fillStyle = palette.text
-            context.fillText(label, x + 3, RULER_H / 2 - 1)
-            previousRight = x + 3 + width
-          }
-        }
-        context.fillStyle = palette.hairline
-        context.fillRect(0, RULER_H - 0.5, cssWidth, 1)
-
-        // The gutter: one cell per TRACK, each exactly as tall as its own row,
-        // so the left part of the picture reads as the SAME track as the
-        // waveform beside it. The name and the amplitude reading sit together in
-        // the middle of the cell, which is what keeps them paired when the
-        // reader drags the track height.
-        for (let track = 0; track < trackRows; track += 1) {
-          const top = trackTop(track)
-          const centre = top + trackHeight / 2
-          const name = channelLabel(track, channels)
-          const reading = pointer !== null && pointer.track === track ? pointer.label : dbMode ? 'dBFS' : 'linear'
-          const twoLines = trackHeight >= 42
-          context.fillStyle = palette.track
-          context.fillRect(0, top, GUTTER, trackHeight)
-          context.font = '11px ui-monospace, Consolas, monospace'
-          context.fillStyle = palette.textStrong
-          if (name !== '' && (twoLines || reading === '')) context.fillText(name, 8, twoLines ? centre - 6 : centre)
-          context.font = '9.5px ui-monospace, Consolas, monospace'
-          context.fillStyle = palette.text
-          context.fillText(reading, 8, twoLines ? centre + 8 : centre)
-          // The resize handle IS this edge: a hairline at the bottom of every
-          // track, drawn hotter while the pointer is on it, and the pointer
-          // handlers below treat a press near it as the resize.
-          context.fillStyle = pointer !== null && pointer.handle === track ? palette.envelope : palette.hairline
-          context.fillRect(0, top + trackHeight - 0.5, GUTTER, 1)
-        }
-        context.fillStyle = palette.hairline
-        context.fillRect(GUTTER - 0.5, 0, 1, cssHeight)
-
-        // The playhead over everything.
-        const playX = xOf(playhead) - scrollLeft
-        if (playX >= GUTTER - 1 && playX <= cssWidth + 1) {
-          context.fillStyle = palette.playhead
-          context.fillRect(Math.round(playX), 0, 1, cssHeight)
-        }
-      }, [
-        channels,
-        contentHeight,
-        dbMode,
-        duration,
-        facts.sampleRate,
-        gain,
-        palette,
-        peaks,
-        playhead,
-        pointer,
-        pxPerSecond,
-        samples,
-        selection,
-        trackHeight,
-        trackRows,
-        trackStride,
-      ])
-      drawRef.current = draw
-
-      // Repaint on every frame the pane scrolls: the canvas is the window, and
-      // the scroll is the only thing that moves it.
-      useEffect(() => {
-        const scroller = scrollRef.current
-        if (!scroller) return undefined
-        const listener = () => {
-          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => drawRef.current && drawRef.current())
-          else if (drawRef.current) drawRef.current()
-        }
-        scroller.addEventListener('scroll', listener, { passive: true })
-        return () => scroller.removeEventListener('scroll', listener)
-      }, [])
-
-      // The canvas is the pane's width; a resize repaints and, while Fit is on,
-      // re-fits - the picture follows the pane exactly like the image viewer's.
-      useEffect(() => {
-        const scroller = scrollRef.current
-        if (!scroller) return undefined
-        const measure = () => {
-          if (fit) {
-            const next = fitPps()
-            ppsRef.current = next
-            setPxPerSecond(next)
-          }
-          if (drawRef.current) drawRef.current()
-        }
-        if (typeof ResizeObserver !== 'function') return undefined
-        const observer = new ResizeObserver(measure)
-        observer.observe(scroller)
-        return () => observer.disconnect()
-      }, [fit, fitPps])
-
-      // The first paint of a new file fits, like the image viewer's.
-      useEffect(() => {
-        const next = fitPps()
-        ppsRef.current = next
-        setPxPerSecond(next)
-        setFit(true)
-        setSelection(null)
-        setPlayhead(0)
-      }, [fitPps, path])
-
-      useEffect(() => {
-        if (drawRef.current) drawRef.current()
-      }, [draw])
-
-      /**
-       * Move the zoom, keeping the time under `anchor` exactly where it is: the
-       * fraction is remembered before the layout changes and restored on the
-       * next animation frame, after React has committed the new width.
-       */
-      const zoomTo = useCallback(
-        (next, anchor) => {
-          const scroller = scrollRef.current
-          const clamped = Math.min(maxPps, Math.max(MIN_PPS, next))
-          const current = ppsRef.current
-          if (!scroller || current <= 0) {
-            setFit(false)
-            ppsRef.current = clamped
-            setPxPerSecond(clamped)
-            return
-          }
-          const rect = scroller.getBoundingClientRect()
-          const anchorX = anchor && typeof anchor.x === 'number' ? anchor.x - rect.left : scroller.clientWidth / 2
-          const timeAtAnchor = (scroller.scrollLeft + anchorX - GUTTER) / current
-          setFit(false)
-          ppsRef.current = clamped
-          setPxPerSecond(clamped)
-          const restore = () => {
-            const element = scrollRef.current
-            if (!element) return
-            element.scrollLeft = Math.max(0, GUTTER + timeAtAnchor * clamped - anchorX)
-            if (drawRef.current) drawRef.current()
-          }
-          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(restore)
-        },
-        [maxPps],
-      )
-
-      /** Take the fit zoom now, wherever the pane is. */
-      const applyFit = useCallback(() => {
-        const next = fitPps()
-        ppsRef.current = next
-        setFit(true)
-        setPxPerSecond(next)
-        const scroller = scrollRef.current
-        if (scroller) scroller.scrollLeft = 0
-      }, [fitPps])
-
-      /** One rung on the ladder; the ends clamp rather than wrap. */
-      const stepZoom = useCallback(
-        (direction, anchor) => {
-          const current = ppsRef.current
-          const ladder = PPS_STEPS.filter((step) => step <= maxPps * 1.0001)
-          if (ladder.length === 0) ladder.push(MIN_PPS)
-          if (direction > 0) {
-            const next = ladder.find((step) => step > current + 1e-9)
-            zoomTo(next === undefined ? current * 2 : next, anchor)
-          } else {
-            const below = ladder.filter((step) => step < current - 1e-9)
-            zoomTo(below.length > 0 ? below[below.length - 1] : current / 2, anchor)
-          }
-        },
-        [maxPps, zoomTo],
-      )
-
-      /** Step the amplitude gain, which is what Shift+wheel drives too. */
-      const stepGain = useCallback((direction) => {
-        setGain((current) => {
-          const index = GAIN_STEPS.indexOf(current)
-          const next = index < 0 ? 1 : Math.min(GAIN_STEPS.length - 1, Math.max(0, index + direction))
-          return GAIN_STEPS[next]
-        })
-      }, [])
-
-      // ---------------------------------------------------------------- audio
-      const contextNow = useCallback(() => audioContextNow(), [])
-
-      /** Stop whatever is playing, without touching the playhead. */
-      const stopSource = useCallback(() => {
-        const current = playRef.current
-        playRef.current = null
-        if (current) {
-          try {
-            current.source.onended = null
-            current.source.stop()
-          } catch (err) {
-            /* already stopped */
-          }
+        try {
+          const answer = ws.play()
+          if (answer && typeof answer.catch === 'function') answer.catch((err) => setProblem(String(err && err.message ? err.message : err)))
+        } catch (err) {
+          setProblem(String(err && err.message ? err.message : err))
         }
       }, [])
 
-      /**
-       * The playback buffer: the file's own samples, or null when the file was
-       * too big to hold - which is what disables the transport rather than
-       * pretending to play.
-       */
-      const playbackBuffer = useCallback(() => {
-        if (buffer !== null && buffer !== undefined) return buffer
-        if (samples === null || samples === undefined) return null
-        const context = contextNow()
-        const created = context.createBuffer(samples.length, samples[0].length, facts.sampleRate)
-        for (let channel = 0; channel < samples.length; channel += 1) created.getChannelData(channel).set(samples[channel])
-        return created
-      }, [buffer, contextNow, facts.sampleRate, samples])
-      const bufferRef = useRef(null)
-      const holdBuffer = useCallback(() => {
-        if (bufferRef.current === null) bufferRef.current = playbackBuffer()
-        return bufferRef.current
-      }, [playbackBuffer])
-
-      /** Start playing at a time, from the selection's start when there is one. */
-      const play = useCallback(
-        (from) => {
-          const target = holdBuffer()
-          if (!target) return
-          const context = contextNow()
-          if (typeof context.resume === 'function') context.resume()
-          stopSource()
-          const source = context.createBufferSource()
-          source.buffer = target
-          source.connect(context.destination)
-          const start = Math.max(0, Math.min(duration - 0.001, from === undefined ? playhead : from))
-          const looping = selection !== null && Math.abs(selection.to - selection.from) > 0.001
-          if (looping) {
-            source.loop = true
-            source.loopStart = Math.min(selection.from, selection.to)
-            source.loopEnd = Math.max(selection.from, selection.to)
-          }
-          source.start(0, start)
-          playRef.current = { source: source, startedAt: context.currentTime, from: start, context: context }
-          source.onended = () => {
-            if (playRef.current && playRef.current.source === source) {
-              playRef.current = null
-              setPlaying(false)
-              setPlayhead(looping ? Math.min(selection.from, selection.to) : duration)
-            }
-          }
-          setPlaying(true)
-        },
-        [duration, holdBuffer, playhead, selection, stopSource],
-      )
-
-      const pause = useCallback(() => {
-        const current = playRef.current
-        if (current) {
-          const elapsed = current.context.currentTime - current.startedAt
-          setPlayhead(Math.min(duration, current.from + elapsed))
-        }
-        stopSource()
+      useEffect(() => {
+        let live = true
+        const container = containerRef.current
+        if (!container) return undefined
+        setProblem('')
+        setReady(false)
         setPlaying(false)
-      }, [duration, stopSource])
+        setCurrentTime(0)
+        setDuration(facts.duration > 0 ? facts.duration : 0)
+        zoomRef.current = 0
+        setZoom(0)
+        const totalDuration = facts.duration > 0 ? facts.duration : 0.001
 
-      /**
-       * The playhead follows the AUDIO CLOCK, not a CSS animation: the position
-       * is `currentTime - startedAt + from`, which is what the AudioContext
-       * itself is playing, so the line cannot drift from the sound.
-       */
-      useEffect(() => {
-        if (!playing) return undefined
-        let frame = 0
-        const tick = () => {
-          const current = playRef.current
-          if (current) {
-            const elapsed = current.context.currentTime - current.startedAt
-            const loopLength = current.source.loop ? current.source.loopEnd - current.source.loopStart : 0
-            let time = current.from + elapsed
-            if (loopLength > 0) time = current.source.loopStart + ((time - current.source.loopStart) % loopLength)
-            setPlayhead(time)
-          }
-          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') frame = window.requestAnimationFrame(tick)
-        }
-        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') frame = window.requestAnimationFrame(tick)
-        return () => {
-          if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame)
-        }
-      }, [playing])
-
-      // A playing tab tears its source down when it goes away.
-      useEffect(
-        () => () => {
-          stopSource()
-        },
-        [stopSource],
-      )
-
-      /** Keep the playhead in view while it plays. */
-      useEffect(() => {
-        if (!playing) return
-        const scroller = scrollRef.current
-        if (!scroller) return
-        const x = GUTTER + playhead * pxPerSecond - scroller.scrollLeft
-        if (x < GUTTER + 24 || x > scroller.clientWidth - 48) {
-          scroller.scrollLeft = Math.max(0, GUTTER + playhead * pxPerSecond - scroller.clientWidth * 0.4)
-        }
-      }, [playhead, playing, pxPerSecond])
-
-      // ------------------------------------------------------------- pointers
-      /**
-       * What is under one client point: the time, the TRACK, and whether the
-       * press would land on a track's resize handle.
-       */
-      const pointAt = useCallback(
-        (clientX, clientY) => {
-          const canvas = canvasRef.current
-          const scroller = scrollRef.current
-          if (!canvas || !scroller) return null
-          const rect = canvas.getBoundingClientRect()
-          const canvasX = clientX - rect.left
-          const canvasY = clientY - rect.top
-          const contentX = canvasX + scroller.scrollLeft
-          const time = Math.max(0, Math.min(duration, (contentX - GUTTER) / pxPerSecond))
-          const row = canvasY - RULER_H
-          const track = Math.floor(row / trackStride)
-          const inside = track >= 0 && track < trackRows
-          // A handle is the last few pixels of a track's own row (and the first
-          // of the gap under it): near enough to the bottom edge to mean "this
-          // edge", far enough from the middle that a selection still starts
-          // where a reader expects it to.
-          const offset = row - track * trackStride
-          const handle = inside && offset >= trackHeight - HANDLE_GRAB ? track : -1
-          return {
-            time: time,
-            track: inside ? track : null,
-            handle: handle,
-            inGutter: canvasX < GUTTER,
-            inRuler: canvasY < RULER_H,
-          }
-        },
-        [duration, pxPerSecond, trackHeight, trackRows, trackStride],
-      )
-
-      /** The amplitude at a time in one track, read from the finest pyramid level. */
-      const amplitudeAt = useCallback(
-        (time, track) => {
-          const frame = Math.round(time * facts.sampleRate)
-          if (samples !== null && samples !== undefined && samples[track] !== undefined && frame < samples[track].length) {
-            return samples[track][frame]
-          }
-          const envelope = columnEnvelope(peaks.levels[0], Math.min(track, peaks.levels[0].mins.length - 1), frame, frame + 1)
-          return envelope === null ? 0 : envelope.rms
-        },
-        [facts.sampleRate, peaks, samples],
-      )
-
-      const onPointerDown = useCallback(
-        (event) => {
-          const point = pointAt(event.clientX, event.clientY)
-          if (!point || event.button !== 0) return
-          const scroller = scrollRef.current
-          const canvas = canvasRef.current
-          if (!scroller) return
-          if (point.handle >= 0) {
-            // Any track's bottom edge resizes EVERY track: one shared height.
-            dragRef.current = { kind: 'resize', y: event.clientY, height: trackHeight }
-            if (canvas) canvas.style.cursor = 'ns-resize'
-          } else if (point.inRuler || point.inGutter || event.altKey) {
-            // The ruler is the pan handle (a waveform drag is a selection, which
-            // is the gesture the surface is for); the gutter too.
-            dragRef.current = { kind: 'pan', x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop }
-            if (canvas) canvas.style.cursor = 'grabbing'
-          } else {
-            dragRef.current = { kind: 'select', from: point.time, to: point.time, moved: false }
-            setSelection({ from: point.time, to: point.time })
-            if (canvas) canvas.style.cursor = 'ew-resize'
-          }
-          try {
-            canvasRef.current.setPointerCapture(event.pointerId)
-          } catch (err) {
-            /* an old browser: the move events still arrive over the canvas */
-          }
-        },
-        [pointAt, trackHeight],
-      )
-
-      const onPointerMove = useCallback(
-        (event) => {
-          const point = pointAt(event.clientX, event.clientY)
-          const drag = dragRef.current
-          const scroller = scrollRef.current
-          const canvas = canvasRef.current
-          if (drag && drag.kind === 'pan' && scroller) {
-            scroller.scrollLeft = drag.left - (event.clientX - drag.x)
-            scroller.scrollTop = drag.top - (event.clientY - drag.y)
-          } else if (drag && drag.kind === 'select' && point) {
-            drag.to = point.time
-            drag.moved = true
-            setSelection({ from: drag.from, to: point.time })
-          } else if (drag && drag.kind === 'resize') {
-            const next = Math.max(MIN_TRACK_H, Math.min(MAX_TRACK_H, drag.height + (event.clientY - drag.y)))
-            setTrackHeight(Math.round(next))
-          } else if (canvas) {
-            // The cursor says what a press will do HERE: a track's bottom edge
-            // resizes, the ruler pans, a track selects. A static cursor is a
-            // promise the surface does not keep.
-            canvas.style.cursor =
-              point && point.handle >= 0 ? 'ns-resize' : point && (point.inRuler || point.inGutter) ? 'grab' : 'crosshair'
-          }
-          if (point) {
-            const value = point.track === null ? null : amplitudeAt(point.time, point.track)
-            setPointer({
-              time: point.time,
-              track: point.track,
-              handle: point.handle,
-              label: value === null ? formatTime(point.time) : formatDb(value),
+        loadWaveSurfer()
+          .then((WaveSurfer) => {
+            if (!live) return
+            const channelPeaks = surferPeaks(peaks, samples, buffer, channels)
+            const palette = wavePalette(container)
+            const options = {
+              container,
+              waveColor: palette.wave,
+              progressColor: palette.progress,
+              cursorColor: palette.cursor,
+              cursorWidth: 1,
+              fillParent: true,
+              minPxPerSec: 0,
+              normalize: true,
+              interact: true,
+              dragToSeek: true,
+              autoScroll: true,
+              autoCenter: true,
+              hideScrollbar: false,
+              barWidth: 2,
+              barGap: 1,
+              barRadius: 1,
+              barMinHeight: 1,
+            }
+            if (channelPeaks.length > 1) {
+              const each = Math.max(48, Math.min(140, Math.round(300 / channelPeaks.length)))
+              options.height = each * channelPeaks.length
+              options.splitChannels = channelPeaks.map(() => ({ height: each, waveColor: palette.wave, progressColor: palette.progress }))
+            } else {
+              options.height = 140
+            }
+            let ws
+            try {
+              ws = WaveSurfer.create(options)
+            } catch (err) {
+              setProblem(String(err && err.message ? err.message : err))
+              return
+            }
+            wsRef.current = ws
+            ws.on('ready', () => {
+              if (!live) return
+              setReady(true)
+              setDuration(ws.getDuration() || totalDuration)
             })
-          }
-        },
-        [amplitudeAt, pointAt],
-      )
+            ws.on('play', () => live && setPlaying(true))
+            ws.on('pause', () => live && setPlaying(false))
+            ws.on('finish', () => live && setPlaying(false))
+            ws.on('timeupdate', (seconds) => live && setCurrentTime(Number.isFinite(seconds) ? seconds : 0))
+            ws.on('zoom', (pps) => {
+              if (!live) return
+              zoomRef.current = Number.isFinite(Number(pps)) ? Number(pps) : 0
+              setZoom(zoomRef.current)
+            })
+            ws.on('error', (err) => live && setProblem(String(err && err.message ? err.message : err)))
 
-      const endDrag = useCallback(() => {
-        const drag = dragRef.current
-        dragRef.current = null
-        const canvas = canvasRef.current
-        if (canvas) canvas.style.cursor = 'crosshair'
-        if (drag && drag.kind === 'select' && drag.moved === false) {
-          // A click, not a drag: it seeks, exactly like a transport's own.
-          setSelection(null)
-          if (playing) play(drag.from)
-          else setPlayhead(drag.from)
-        }
-      }, [play, playing])
+            // Playback needs a decodable media source. The package decodes WAV
+            // and AIFF itself; when the samples are in memory, a PCM16 WAV made
+            // from them is what WaveSurfer's media backend plays. Past the
+            // playback budget only the peaks are handed over, and WaveSurfer
+            // draws them without a transport.
+            let wav = null
+            try {
+              if (samples !== null && samples !== undefined && samples.length > 0) {
+                wav = wav16Bytes(samples, facts.sampleRate)
+              } else if (buffer !== null && buffer !== undefined && typeof buffer.getChannelData === 'function') {
+                const fromBuffer = []
+                for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) fromBuffer.push(buffer.getChannelData(channel))
+                wav = wav16Bytes(fromBuffer, buffer.sampleRate || facts.sampleRate)
+              }
+            } catch (err) {
+              wav = null
+            }
+            const load =
+              wav !== null && typeof Blob !== 'undefined'
+                ? ws.loadBlob(new Blob([wav], { type: 'audio/wav' }), channelPeaks, totalDuration)
+                : ws.load('', channelPeaks, totalDuration)
+            if (load && typeof load.catch === 'function') {
+              load.catch((err) => {
+                if (live) setProblem(String(err && err.message ? err.message : err))
+              })
+            }
+          })
+          .catch((err) => {
+            if (live) setProblem(String(err && err.message ? err.message : err))
+          })
 
-      /** Ctrl/Cmd + wheel zooms at the pointer; Shift + wheel is amplitude. */
-      const onWheel = useCallback(
-        (event) => {
-          const scroller = scrollRef.current
-          if (!scroller) return
-          if (event.ctrlKey || event.metaKey) {
-            if (event.deltaY === 0) return
-            event.preventDefault()
-            const factor = event.deltaY < 0 ? WHEEL_FACTOR : 1 / WHEEL_FACTOR
-            // The ref, not the state: a pinch's events all land before the next
-            // render, and every one of them must compound on the last.
-            zoomTo(ppsRef.current * factor, { x: event.clientX, y: event.clientY })
-            return
-          }
-          if (event.shiftKey) {
-            if (event.deltaY === 0) return
-            event.preventDefault()
-            stepGain(event.deltaY < 0 ? 1 : -1)
-            return
-          }
-          // A bare wheel scrolls the waveform sideways: this pane has no
-          // vertical overflow to spend it on, and time is the axis here.
-          const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX
-          if (delta === 0) return
-          event.preventDefault()
-          scroller.scrollLeft += delta
-        },
-        [stepGain, zoomTo],
-      )
-      wheelHandler.current = onWheel
-      useEffect(() => {
-        const scroller = scrollRef.current
-        if (!scroller) return undefined
-        // Native and NON-PASSIVE: React's own wheel listener is passive, so a
-        // preventDefault inside it does nothing and the browser's Ctrl+wheel
-        // page zoom would fire on top of ours.
-        const listener = (event) => {
-          const handler = wheelHandler.current
-          if (typeof handler === 'function') handler(event)
-        }
-        scroller.addEventListener('wheel', listener, { passive: false })
-        return () => scroller.removeEventListener('wheel', listener)
-      }, [])
-
-      const onKeyDown = useCallback(
-        (event) => {
-          const target = event.target
-          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
-          const scroller = scrollRef.current
-          if (event.key === ' ' || event.key === 'Spacebar') {
-            event.preventDefault()
-            if (playing) pause()
-            else play()
-          } else if (event.key === '+' || event.key === '=') {
-            event.preventDefault()
-            stepZoom(1, null)
-          } else if (event.key === '-' || event.key === '_') {
-            event.preventDefault()
-            stepZoom(-1, null)
-          } else if (event.key === '0') {
-            event.preventDefault()
-            applyFit()
-          } else if (event.key === 'Home') {
-            event.preventDefault()
-            setPlayhead(0)
-            if (scroller) scroller.scrollLeft = 0
-          } else if (event.key === 'End') {
-            event.preventDefault()
-            setPlayhead(duration)
-            if (scroller) scroller.scrollLeft = Math.max(0, GUTTER + duration * pxPerSecond - scroller.clientWidth)
-          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            // One screen pixel of time per press, which is the grain the reader
-            // is actually looking at.
-            event.preventDefault()
-            const step = pxPerSecond > 0 ? 1 / pxPerSecond : 0.01
-            const next = Math.max(0, Math.min(duration, playhead + (event.key === 'ArrowRight' ? step : -step)))
-            setPlayhead(next)
-            if (playing) play(next)
-          }
-        },
-        [applyFit, duration, pause, play, playing, playhead, pxPerSecond, stepZoom],
-      )
-
-      // ------------------------------------------------------------ selection
-      /** What the selection actually measures: peak and RMS across channels. */
-      const selectionInfo = useMemo(() => {
-        if (selection === null) return null
-        const from = Math.max(0, Math.min(selection.from, selection.to))
-        const to = Math.min(duration, Math.max(selection.from, selection.to))
-        const seconds = to - from
-        if (!(seconds > 0)) return null
-        const firstFrame = Math.max(0, Math.floor(from * facts.sampleRate))
-        const lastFrame = Math.min(facts.frames, Math.ceil(to * facts.sampleRate))
-        const frames = lastFrame - firstFrame
-        if (frames <= 0) return null
-        // The samples when they are held and the window is not enormous: that
-        // is the exact reading. Otherwise the peak pyramid answers, and the
-        // status line names the bucket it answered from.
-        if (samples !== null && samples !== undefined && frames <= MEASURE_SAMPLES) {
-          let peak = 0
-          let sumsq = 0
-          for (let channel = 0; channel < samples.length; channel += 1) {
-            const data = samples[channel]
-            for (let frame = firstFrame; frame < lastFrame; frame += 1) {
-              const value = data[frame]
-              const magnitude = value < 0 ? -value : value
-              if (magnitude > peak) peak = magnitude
-              sumsq += value * value
+        return () => {
+          live = false
+          const ws = wsRef.current
+          wsRef.current = null
+          if (ws) {
+            try {
+              ws.destroy()
+            } catch (err) {
+              /* a destroyed WaveSurfer must not stop the next tab from mounting */
             }
           }
-          const total = frames * samples.length
-          return { seconds: seconds, peak: peak, rms: Math.sqrt(sumsq / total), method: 'the samples' }
         }
-        const level = pickLevel(peaks, frames / 1)
-        let peak = 0
-        let sumsq = 0
-        let seen = 0
-        for (let channel = 0; channel < level.mins.length; channel += 1) {
-          const first = Math.max(0, Math.floor(firstFrame / level.bucket))
-          const last = Math.min(level.count, Math.ceil(lastFrame / level.bucket))
-          for (let index = first; index < last; index += 1) {
-            const low = Math.abs(level.mins[channel][index])
-            const high = Math.abs(level.maxs[channel][index])
-            if (low > peak) peak = low
-            if (high > peak) peak = high
-            sumsq += level.rmss[channel][index] * level.rmss[channel][index]
-            seen += 1
-          }
-        }
-        return {
-          seconds: seconds,
-          peak: peak,
-          rms: seen === 0 ? 0 : Math.sqrt(sumsq / seen),
-          method: level.bucket + '-sample buckets',
-        }
-      }, [duration, facts.frames, facts.sampleRate, peaks, samples, selection])
+      }, [facts, peaks, samples, buffer, channels])
 
-      const atMin = pxPerSecond <= MIN_PPS + 1e-9
-      const atMax = pxPerSecond >= maxPps - 1e-6
-      const percent = duration > 0 ? Math.round((playhead / duration) * 1000) / 10 : 0
+      /** The zoom the toolbar drives. 0 is WaveSurfer's own fit-to-width. */
+      const zoomBy = useCallback(
+        (factor) => {
+          const ws = wsRef.current
+          if (!ws) return
+          const width = containerRef.current ? Math.max(80, containerRef.current.clientWidth) : 600
+          const fitPps = Math.max(MIN_PPS, Math.min(MAX_PPS, width / Math.max(0.001, duration)))
+          const current = zoomRef.current > 0 ? zoomRef.current : fitPps
+          const next = Math.max(MIN_PPS, Math.min(MAX_PPS, current * factor))
+          try {
+            ws.zoom(next)
+          } catch (err) {
+            /* zoom before the peaks arrive is a no-op */
+          }
+        },
+        [duration],
+      )
+
+      const fit = useCallback(() => {
+        const ws = wsRef.current
+        if (!ws) return
+        try {
+          ws.zoom(0)
+          zoomRef.current = 0
+          setZoom(0)
+        } catch (err) {
+          /* zoom before the peaks arrive is a no-op */
+        }
+      }, [])
+
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onKey = (event) => {
+          if (event === null || event === undefined || event.code !== 'Space' && event.key !== ' ') return
+          const target = event.target
+          const tag = target && typeof target.tagName === 'string' ? target.tagName.toLowerCase() : ''
+          if (tag === 'input' || tag === 'textarea' || tag === 'button' || (target && target.isContentEditable === true)) return
+          event.preventDefault()
+          togglePlay()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [togglePlay])
+
+      const shownTime = Math.min(currentTime, duration > 0 ? duration : currentTime)
+      const bar = h(
+        'div',
+        { className: 'dsa-tools' },
+        h(
+          'button',
+          { type: 'button', className: 'dsa-btn dsa-play', 'data-audio-action': 'play', disabled: !canPlay || !ready, title: playing ? 'Pause (Space)' : 'Play (Space)', onClick: togglePlay },
+          playing ? 'Pause' : 'Play',
+        ),
+        h('span', { className: 'dsa-unit' }, formatTime(shownTime)),
+        h('span', { className: 'dsa-meta' }, formatTime(duration)),
+        h('button', { type: 'button', className: 'dsa-btn', 'data-audio-action': 'zoom-out', title: 'Zoom out', disabled: !ready, onClick: () => zoomBy(1 / WHEEL_FACTOR) }, '\u2212'),
+        h('button', { type: 'button', className: 'dsa-btn', 'data-audio-action': 'zoom-in', title: 'Zoom in', disabled: !ready, onClick: () => zoomBy(WHEEL_FACTOR) }, '+'),
+        h('button', { type: 'button', className: 'dsa-btn', 'data-audio-action': 'fit', title: 'Fit the whole file', disabled: !ready || zoom === 0, 'data-active': zoom === 0 ? 'true' : 'false', onClick: fit }, 'Fit'),
+        h('span', { className: 'dsa-spacer' }),
+        h('span', { className: 'dsa-meta' }, name),
+        h('button', { type: 'button', className: 'dsa-btn', 'data-audio-action': 'info', 'data-active': showInfo ? 'true' : 'false', title: 'File facts', onClick: () => setShowInfo((value) => !value) }, 'Info'),
+        h('button', { type: 'button', className: 'dsa-btn', 'data-audio-action': 'reload', title: 'Read the file again', onClick: onReload }, 'Reload'),
+      )
+
+      const factsLine =
+        facts.sampleRate + ' Hz \u00b7 ' + facts.channels + ' ch \u00b7 ' + (facts.bits > 0 ? facts.bits + '-bit \u00b7 ' : '') + formatTime(duration) + ' \u00b7 ' + humanBytes(size)
 
       return h(
         'div',
         { className: 'dsa-root', 'data-audio-viewer': name },
-        h(
-          'div',
-          { className: 'dsa-tools' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn dsa-play',
-              'data-audio-action': 'play',
-              'data-active': playing ? 'true' : 'false',
-              title: canPlay ? (playing ? 'Pause (Space)' : 'Play (Space)') : 'This file is too big to hold in the page, so it cannot be played here - the waveform is drawn from a streaming pass',
-              disabled: !canPlay,
-              onClick: () => (playing ? pause() : play()),
-            },
-            h(Glyph, { paths: playing ? ICONS.pause : ICONS.play }),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn',
-              'data-audio-action': 'zoom-out',
-              title: 'Zoom out (-)',
-              disabled: atMin,
-              onClick: () => stepZoom(-1, null),
-            },
-            h(Glyph, { paths: ICONS.zoomOut }),
-          ),
-          h('span', { className: 'dsa-unit', 'data-audio-pps': String(Math.round(pxPerSecond)) }, Math.round(pxPerSecond) + ' px/s'),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn',
-              'data-audio-action': 'zoom-in',
-              title: 'Zoom in (+)',
-              disabled: atMax,
-              onClick: () => stepZoom(1, null),
-            },
-            h(Glyph, { paths: ICONS.zoomIn }),
-          ),
-          h(
-            'button',
-            { type: 'button', className: 'dsa-btn', 'data-audio-action': 'fit', 'data-active': fit ? 'true' : 'false', title: 'Fit the whole file in the pane (0)', onClick: applyFit },
-            h(Glyph, { paths: ICONS.fit }),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn',
-              'data-audio-action': 'scale',
-              'data-active': dbMode ? 'true' : 'false',
-              title: 'The amplitude scale: dBFS draws the envelope against a 72 dB range, which is what shows what a compressor did',
-              onClick: () => setDbMode((current) => !current),
-            },
-            dbMode ? 'dBFS' : 'linear',
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn',
-              'data-audio-action': 'clear',
-              title: 'Clear the selection',
-              disabled: selection === null,
-              onClick: () => setSelection(null),
-            },
-            h(Glyph, { paths: ICONS.clear }),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn',
-              'data-audio-action': 'tracks',
-              title: 'Show one track, or every track of the file again',
-              disabled: channels < 2,
-              onClick: () => setShownTracks((current) => (current > 1 ? 1 : channels)),
-            },
-            trackRows > 1 ? trackRows + ' tracks' : '1 track',
-          ),
-          h('span', { className: 'dsa-spacer' }),
-          h(
-            'span',
-            { className: 'dsa-meta' },
-            h('span', { 'data-audio-rate': String(facts.sampleRate) }, facts.sampleRate + ' Hz'),
-            h('span', null, channels + (channels === 1 ? ' ch' : ' ch')),
-            facts.bits > 0 ? h('span', null, facts.bits + '-bit') : null,
-            h('span', { 'data-audio-duration': facts.duration.toFixed(3) }, formatTime(facts.duration)),
-            humanBytes(size) === '' ? null : h('span', null, humanBytes(size)),
-            h('span', { className: 'dsa-chip' }, FORMAT_NAMES[extensionOf(path)] === undefined ? 'AUDIO' : FORMAT_NAMES[extensionOf(path)]),
-            h('span', { className: 'dsa-name', title: path }, name),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsa-btn',
-              'data-audio-action': 'info',
-              'data-active': showInfo ? 'true' : 'false',
-              title: 'What the file and the decoder reported',
-              onClick: () => setShowInfo((current) => !current),
-            },
-            h(Glyph, { paths: ICONS.info }),
-          ),
-          h(
-            'button',
-            { type: 'button', className: 'dsa-btn', 'data-audio-action': 'reload', title: 'Read the file again', onClick: onReload },
-            h(Glyph, { paths: ICONS.reload }),
-          ),
-          h('span', { className: 'dsa-ver' }, PLUGIN_VERSION),
-        ),
-        h(
-          'div',
-          {
-            className: 'dsa-scroll',
-            ref: scrollRef,
-            tabIndex: 0,
-            role: 'group',
-            'aria-label': 'Waveform: ' + name,
-            onKeyDown,
-          },
-          h(
-            'div',
-            { className: 'dsa-spacerBox', 'data-audio-spacer': 'true', style: { width: contentWidth + 'px', height: contentHeight + 'px' } },
-            h('canvas', {
-              className: 'dsa-canvas',
-              ref: canvasRef,
-              'data-audio-canvas': 'true',
-              // The WIDTH is deliberately not declared here: `draw` owns it,
-              // since it must equal the PANE's width while the layout around it
-              // is the file's. Declaring `100%` here would fight it, and the
-              // CURSOR is owned by the pointer handlers, which know whether a
-              // press would pan (the ruler) or select (a track).
-              style: { height: contentHeight + 'px' },
-              onPointerDown,
-              onPointerMove,
-              onPointerUp: endDrag,
-              onPointerCancel: endDrag,
-              onPointerLeave: () => {
-                const canvas = canvasRef.current
-                if (canvas) canvas.style.cursor = 'crosshair'
-                setPointer(null)
-              },
-              onLostPointerCapture: endDrag,
-            }),
-          ),
-        ),
+        bar,
+        h('div', { className: 'dsa-surferWrap' }, h('div', { className: 'dsa-surfer', ref: containerRef, 'data-audio-waveform': 'true', 'data-audio-ready': ready ? 'true' : 'false' })),
+        problem !== ''
+          ? h('div', { className: 'dsa-surferError', 'data-audio-waveform-error': 'true' }, problem)
+          : null,
         h(
           'div',
           { className: 'dsa-status', 'data-audio-status': 'true' },
-          h('span', null, pointer !== null ? formatTime(pointer.time) : formatTime(playhead)),
-          h('span', null, playing ? 'playing' : 'stopped'),
-          h('span', null, percent + '%'),
-          selectionInfo !== null
-            ? h(
-                'span',
-                { className: 'dsa-statusSel' },
-                'selection ' +
-                  selectionInfo.seconds.toFixed(3) +
-                  ' s \u00b7 peak ' +
-                  formatDb(selectionInfo.peak) +
-                  ' \u00b7 RMS ' +
-                  formatDb(selectionInfo.rms) +
-                  ' \u00b7 from ' +
-                  selectionInfo.method,
-              )
-            : null,
-          pointer !== null && pointer.track !== null
-            ? h(
-                'span',
-                null,
-                (channelLabel(pointer.track, channels) === '' ? '' : channelLabel(pointer.track, channels) + ' ') + pointer.label,
-              )
-            : null,
-          h('span', { className: 'dsa-statusHint' }, 'Space plays \u00b7 drag selects \u00b7 click seeks \u00b7 Ctrl+wheel zooms \u00b7 wheel scrolls \u00b7 drag a track edge to resize'),
+          h('span', null, formatTime(shownTime) + ' / ' + formatTime(duration)),
+          h('span', null, playing ? 'playing' : ready ? 'stopped' : 'loading the waveform\u2026'),
+          h('span', { 'data-audio-rate': String(facts.sampleRate) }, factsLine),
+          h('span', { className: 'dsa-statusSel' }, 'wav + aiff decoded here \u00b7 flac decoded by the browser \u00b7 drawn by WaveSurfer.js'),
+          h('span', { className: 'dsa-statusHint' }, 'Space plays \u00b7 drag seeks \u00b7 Ctrl+wheel zooms \u00b7 wheel scrolls'),
         ),
         showInfo ? h(InfoPanel, { facts: facts, size: size, source: source, levels: describeLevels(peaks) }) : null,
       )
-    }
-
-    /**
-     * Amplitude to a track's y. In dBFS the envelope is drawn as MAGNITUDE
-     * mirrored around the centre line (a dB scale cannot sign a zero crossing),
-     * which is what the label in the gutter says.
-     */
-    function dbMagnitude(value) {
-      const magnitude = Math.abs(value)
-      if (!(magnitude > DB_FLOOR)) return 0
-      const db = 20 * Math.log10(magnitude)
-      return Math.max(0, Math.min(1, (db + DB_RANGE) / DB_RANGE))
-    }
-
-    function amplitudeToY(value, centre, halfHeight, dbMode, gain) {
-      const scaled = value * gain
-      if (dbMode) {
-        const magnitude = dbMagnitude(scaled)
-        return scaled < 0 ? centre + magnitude * halfHeight : centre - magnitude * halfHeight
-      }
-      const clamped = Math.max(-1, Math.min(1, scaled))
-      return centre - clamped * halfHeight
     }
 
     /** The pyramid, in one line, for the details panel. */
@@ -4154,6 +3408,9 @@ function tabInfoNow(props) {
       LEVEL_FACTOR: LEVEL_FACTOR,
       MIN_PPS: MIN_PPS,
       MAX_PPS: MAX_PPS,
+      WAVESURFER_ROUTE: WAVESURFER_ROUTE,
+      surferPeaks: surferPeaks,
+      wav16Bytes: wav16Bytes,
       MEDIA_TYPES: MEDIA_TYPES,
       decodeBase64: decodeBase64,
       bytesOf: bytesOf,

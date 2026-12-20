@@ -1,6 +1,6 @@
 # dsh-docker (alpha.1)
 
-**Docker — or Podman, which speaks the same dialect — as a surface the agent and a person can both use.** Nine `docker_*` tools over the machine's own CLI, and a **Docker** tab in the right bar listing this machine's containers and images with start/stop/restart/remove, pull and run, one container's facts and its logs. A **Docker Desktop that is closed** — the normal state on Windows 11 after a reboot — is an answer, not an error: `docker_start` launches the app and waits for its daemon.
+**Docker — or Podman, which speaks the same dialect — as a surface for the agent.** Nine `docker_*` tools over the machine's own CLI plus the `docker-cli` skill. **Host-only:** the Docker tab was removed on request, so there is no browser half. A **Docker Desktop that is closed** — the normal state on Windows 11 after a reboot — is an answer, not an error: `docker_start` launches the app and waits for its daemon.
 
 The CLI is the API: no socket to `dockerd`, no HTTP client, no re-implementation of contexts. `DOCKER_HOST`, `docker context use` and a rootless socket therefore keep working the way the person configured them, and Podman is a dialect rather than a port.
 
@@ -12,9 +12,13 @@ The CLI is the API: no socket to `dockerd`, no HTTP client, no re-implementation
 - **The writes, with a confirm.** `docker_pull`, `docker_run` (validated schema), `docker_action` (`start`, `stop`, `restart`, `pause`, `unpause`, `remove`, `prune`). A removal needs `confirm` set to the same id or name; a prune needs the word `prune`.
 - **One skill.** `docker-cli` teaches the call order, the removal protocol and what the tools deliberately cannot do — registered from the package and copied into `$DSH_HOME/skills` by both installers.
 
-## The tab
+## No tab
 
-A page type, registered whether or not an engine exists (a missing tab cannot explain itself; a tab that says "no CLI on PATH" can). The header carries the engine's state, version, context and counts, with **Refresh**, **Disk** and — when the daemon is down and this machine can start it — **Start Docker Desktop**. Below it: the containers and the images, each row with its actions, a removal confirmed in the row, and a click that opens the facts and the last 200 log lines. The poll runs every 5 s only while the tab is mounted and the document visible, and every answer is applied under a token so a slow `ps` cannot overwrite a fresh start.
+The Docker tab (containers, images, logs, start/stop/remove controls) was removed
+on request, with its browser bundle (`lib/client.js`, `dsh.client`) and its
+`sidebarRightTabs` registration. The plugin's host half — the nine tools, the
+routes below and the skill — remains, and the checks pin the absence so the tab
+cannot come back by a stale manifest entry.
 
 ## What it will not do
 
@@ -31,7 +35,7 @@ A page type, registered whether or not an engine exists (a missing tab cannot ex
 | Piece | Value |
 |---|---|
 | `id` / row | `dsh-docker` / `docker` |
-| seats | `sidebar.right.pane.tab` / `.title` (page type, no `patterns`), one guide entry at `order: 40` |
+| browser half | none — no `dsh.client`, no `lib/client.js`, no right-bar seats or guide entry |
 | tools | `docker_state`, `docker_ps`, `docker_images`, `docker_inspect`, `docker_logs`, `docker_pull`, `docker_run`, `docker_action`, `docker_start` |
 | routes | `GET /api/dsh-docker/state` (`?disk=1`), `GET /logs`, `GET /inspect`, `POST /action`, `POST /pull`, `POST /run`, `POST /start`, `GET /health` |
 | services | `connection`, `tools` (lazily `skills`); no vendored engine, no npm dependency, no socket |
@@ -44,20 +48,19 @@ A page type, registered whether or not an engine exists (a missing tab cannot ex
 4. **Removals confirmed** by repeating the target; `force` is separate and explicit.
 5. **Deadlines and caps** — 15 s read, 60 s action, 15 min pull, tree kill on timeout, 1 MiB per stream, and the answer says when it was cut.
 6. **A composed environment** — `PATH` and the Docker/Podman context variables only, `DOCKER_CLI_HINTS=false`, `NO_COLOR=1`; none of the harness's own markers.
-7. **The harness's own routes** — exact paths behind the session cookie; the tab is the only writer.
+7. **The harness's own routes** — exact paths behind the session cookie; no browser half writes from this package.
 
 `DSH_DOCKER_CLI` pins a binary the row should use (`podman`, or an absolute path); its basename decides the dialect.
 
 ## Verify
 
 ```
-node --check packages/dsh-docker/lib/client.js
 npm run check --prefix packages/dsh-docker
 node scripts/checks/check-client-bundles.mjs
 node scripts/checks/check-node-routes.mjs
 ```
 
-`packages/dsh-docker/checks/check-docker-node.mjs` drives the row with a **real process** for the runner (exit codes, stderr, the byte cap, the deadline) and a **scripted runner** for the engine (no CLI, a daemon asleep, an engine up, a podman machine, a flat version payload, the start poll), then every tool and all eight routes — including the removal that must be refused without `confirm`. When this machine's daemon is up it also does a live read; when Docker Desktop is closed it **skips loudly** with the engine's own reason. `check-client-bundles.mjs` renders the tab in every state it has.
+`packages/dsh-docker/checks/check-docker-node.mjs` drives the row with a **real process** for the runner (exit codes, stderr, the byte cap, the deadline) and a **scripted runner** for the engine (no CLI, a daemon asleep, an engine up, a podman machine, a flat version payload, the start poll), then every tool and all eight routes — including the removal that must be refused without `confirm`. When this machine's daemon is up it also does a live read; when Docker Desktop is closed it **skips loudly** with the engine's own reason. `check-client-bundles.mjs` pins that the tab is gone.
 
 ## Install
 

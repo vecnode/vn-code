@@ -530,7 +530,7 @@ const INSTRUCTION = 'I want to write a paper on AI and quality assurance in high
   const blocked = await call('rs_write', { slug: 'writer-check', text: 'Prose.', claims: [] })
   check('a write before the frame is refused', blocked.value.view.ok, false)
   check('and the refusal is GATE_UNANSWERED', blocked.value.view.code, 'GATE_UNANSWERED')
-  check('and it names the gate and where to answer it', blocked.value.text.includes('g1-rq') && blocked.value.text.includes('Research tab'), true)
+  check('and it names the gate and where to answer it', blocked.value.text.includes('g1-rq') && blocked.value.text.includes('/api/dsh-research/gate'), true)
   check('nothing was written', await fsp.stat(path.join(root, 'writer-check', 'doc', 'paper.md')).then(() => true).catch(() => false), false)
 
   await answerGate({ root, slug: 'writer-check', id: 'g1-rq', value: 'confirm' })
@@ -1837,17 +1837,12 @@ const INSTRUCTION = 'I want to write a paper on AI and quality assurance in high
   // The browser half's own, weaker claim - and the one that matters for a tab: it
   // names no external host, so the only requests it can make are same-origin ones
   // to this plugin's own routes, which ride the harness's session cookie.
-  const client = sources.get('client.js') ?? null
-  if (client === null) skip('the browser half names no external host', 'lib/client.js is not written yet')
-  else {
-    check('the browser half names no external host', /['"]https?:\/\//.test(client), false)
-    check('and sends the session cookie', client.includes("credentials: 'same-origin'"), true)
-    // The route CONSTANTS are asserted by value in check-client-bundles.mjs, where
-    // the bundle is actually loaded through the module table. What is pinned here
-    // is only what a source scan can honestly say: the panel names no external
-    // host, and it does know the file route it edits through.
-    check('the panel knows the file route', client.includes("FILE_ROUTE = API_ROOT + '/file'"), true)
-  }
+  // The Research tab was removed on request: the package is host-only now. Pin
+  // the absence so a stray client bundle cannot come back through the manifest.
+  const manifestNow = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'))
+  check('the Research tab is removed: no browser half is declared', manifestNow.dsh.client === undefined, true)
+  check('the Research tab is removed: no client export', manifestNow.exports['./client'] === undefined, true)
+  check('the Research tab is removed: no lib/client.js on disk', sources.has('client.js'), false)
 
   // The only environment variables this package may read: its own root and the
   // home directory it looks for a Desktop in. A credential-shaped name appearing

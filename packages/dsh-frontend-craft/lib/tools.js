@@ -184,7 +184,7 @@ export function scanText(report, maxFindings = 25) {
   }
   if (report.findings.length > shown.length) {
     lines.push('')
-    lines.push('… ' + (report.findings.length - shown.length) + ' more ' + plural(report.findings.length - shown.length, 'finding', 'findings') + ' in the tab and in the tool view.')
+    lines.push('… ' + (report.findings.length - shown.length) + ' more ' + plural(report.findings.length - shown.length, 'finding', 'findings') + ' in the tool view.')
   }
   lines.push('')
   lines.push('This is evidence, not proof: the rules cannot see the rendered page, the copy, or whether the design is any good. A finding is not automatically a defect — the brief is the reference, and a rule waived on purpose is waived inline with the `impeccable-disable` marker.')
@@ -254,7 +254,7 @@ export function normalizeDirections(input) {
  * The seed is the whole mechanism: a hash of it decides the order, so the same
  * roll re-runs to the same hand, a re-roll is a new seed rather than a new mood,
  * and the assignment cannot be the agent quietly picking its favourite. Shared by
- * the tool and the tab's route, so both tell the same story.
+ * the tool and the route, so both tell the same story.
  *
  * @returns `{ ok: true, deal }` or `{ ok: false, message }`.
  */
@@ -408,7 +408,7 @@ export function saveRender(deps, report) {
 /**
  * Keep the newest 20 renders. A render is a picture and a report; a session that
  * measures a page fifty times should not leave all fifty on disk forever, and the
- * tab only ever shows the last one.
+ * record only holds the last one.
  */
 export function pruneRenders(rendersRoot, keep = 20) {
   let names

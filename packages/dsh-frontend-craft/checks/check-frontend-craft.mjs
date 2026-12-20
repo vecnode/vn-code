@@ -155,7 +155,7 @@ check('the Apache licence and third-party notices travel with the corpus', () =>
 
 // ---- 4. this plugin's own code ---------------------------------------------
 check('the scan path spawns nothing and no host file reaches a non-loopback URL', () => {
-  const quiet = ['index.js', 'tools.js', 'context.js', 'paths.js', 'vendor.js', 'client.js'].map((name) => path.join(pkgRoot, 'lib', name))
+  const quiet = ['index.js', 'tools.js', 'context.js', 'paths.js', 'vendor.js'].map((name) => path.join(pkgRoot, 'lib', name))
   // A non-loopback URL anywhere in the host half would be egress. A loopback
   // example in a description is the render's own contract, not a destination.
   const remoteUrl = /https?:\/\/(?!127\.0\.0\.1[:/]|localhost[:/]|\[::1\][:/])/i
@@ -177,11 +177,13 @@ check('the scan path spawns nothing and no host file reaches a non-loopback URL'
   assert.ok(!/\bexecSync\b/.test(render), 'nothing here builds a command string')
   assert.match(render, /--remote-debugging-port=0/)
   assert.match(render, /MAP \* ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127\.0\.0\.1/)
-  // The client's one egress is same-origin fetch of THIS plugin's routes.
-  const client = readFileSync(path.join(pkgRoot, 'lib', 'client.js'), 'utf8')
-  for (const match of client.matchAll(/fetch\(([^,)]+)/g)) {
-    assert.match(match[1], /(STATE_ROUTE|SCAN_ROUTE|ARTIFACTS_ROUTE|DIRECTION_ROUTE|RENDER_IMAGE_ROUTE|path)/, 'a client fetch names something that is not one of this plugin’s routes: ' + match[1])
-  }
+  // The Frontend tab was removed on request: the package is host-only now, so
+  // there is no browser bundle to fetch anything. Assert the absence rather than
+  // letting a stale client quietly return through the manifest.
+  const manifestNow = JSON.parse(readFileSync(path.join(pkgRoot, 'package.json'), 'utf8'))
+  assert.equal(manifestNow.dsh.client, undefined, 'the manifest still declares a browser half')
+  assert.equal(manifestNow.exports['./client'], undefined, 'the manifest still exports a client bundle')
+  assert.ok(!existsSync(path.join(pkgRoot, 'lib', 'client.js')), 'lib/client.js is back')
   // No telemetry vocabulary anywhere in the package.
   for (const file of [...quiet, path.join(pkgRoot, 'lib', 'render.js')]) assert.ok(!/telemetry|analytics|DO_NOT_TRACK/i.test(readFileSync(file, 'utf8')), 'telemetry vocabulary in ' + path.basename(file))
 })
@@ -192,6 +194,8 @@ check('package.json, the row marker and the install target agree', () => {
   assert.equal(manifest.version, PACKAGE_VERSION)
   assert.ok(existsSync(path.join(pkgRoot, 'cordis.patch.yml')))
   assert.ok(!manifest.dependencies || Object.keys(manifest.dependencies).length === 0, 'the package must have zero npm dependencies')
+  assert.equal(manifest.dsh.client, undefined, 'the Frontend tab is removed: no dsh.client')
+  assert.equal(manifest.exports['./client'], undefined, 'the Frontend tab is removed: no client export')
   const patch = readFileSync(path.join(pkgRoot, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /id: frontend-craft/)
 })

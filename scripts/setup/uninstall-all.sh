@@ -265,7 +265,7 @@ installed_names=$(installed_bundles "$profile_dir")
 # Retired bundles: this pack shipped the panel as 'dsh-focus' (renamed to
 # 'dsh-files' in alpha.10) and later as 'dsh-files', which the GUI now ships
 # natively; remove any stale retired name too.
-for legacy in dsh-focus dsh-files; do
+for legacy in dsh-focus dsh-files dsh-proto-lab; do
   if is_installed "$legacy"; then
     printf "  - removing retired bundle '%s' ...\n" "$legacy"
     invoke_dsh plugin --profile "$profile_name" remove "$legacy" || fail "could not remove the retired bundle '$legacy'"

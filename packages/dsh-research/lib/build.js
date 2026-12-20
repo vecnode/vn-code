@@ -451,7 +451,7 @@ export async function runBuild(options) {
     if (options.integrityAnswered !== true) {
       throw new ResearchError(
         'GATE_UNANSWERED',
-        'a clean build is the point at which you say the run has been checked. That is gate `g3-integrity`, and only a person can answer it - it is waiting in the Research tab (or POST /api/dsh-research/gate).',
+        'a clean build is the point at which you say the run has been checked. That is gate `g3-integrity`, and only a person can answer it - it is waiting for a person to answer over `POST /api/dsh-research/gate`.',
       )
     }
   }

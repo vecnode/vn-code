@@ -1862,7 +1862,7 @@ try {
 
 // ------------------------------------------- every runtime skill registration
 // Every row that registers a skill into the harness's own registry at activation
-// (dsh-media, dsh-diagrams, dsh-pdf, dsh-supercollider, dsh-proto-lab,
+// (dsh-media, dsh-diagrams, dsh-pdf, dsh-supercollider, dsh-p5js, dsh-openframeworks,
 // dsh-research, dsh-frontend-craft, dsh-ollama, dsh-sql-server and
 // dsh-image-upscale) must name the FILE it read and its SOURCE BUCKET. The source
 // is not cosmetic:
@@ -1873,15 +1873,15 @@ try {
 // the real registry). `path` is what makes the definition file-backed, which is
 // what lets a skills browser show and edit the document the model is given.
 // dsh-media's own registration is driven behaviourally in check-media-node,
-// dsh-pdf's in check-pdf-node and dsh-proto-lab's in check-lab-node; the rest are
+// dsh-pdf's in check-pdf-node and the p5.js/openFrameworks labs' in their check-lab-node; the rest are
 // pinned from their source here, because nothing else drives them.
 //
-// dsh-supercollider was MISSING from this list until dsh-proto-lab was added -
+// dsh-supercollider was MISSING from this list until the proto lab was added -
 // which meant the one package whose skills a check compiles was the one package
 // whose registration nothing pinned. It is here now.
 {
   const registrations = []
-  for (const packageName of ['dsh-media', 'dsh-diagrams', 'dsh-pdf', 'dsh-supercollider', 'dsh-proto-lab', 'dsh-research', 'dsh-frontend-craft', 'dsh-ollama', 'dsh-sql-server', 'dsh-image-upscale']) {
+  for (const packageName of ['dsh-media', 'dsh-diagrams', 'dsh-pdf', 'dsh-supercollider', 'dsh-p5js', 'dsh-openframeworks', 'dsh-research', 'dsh-frontend-craft', 'dsh-ollama', 'dsh-sql-server', 'dsh-image-upscale']) {
     registrations.push({
       packageName,
       source: await fsp.readFile(path.join(repo, 'packages', packageName, 'lib', 'index.js'), 'utf8'),
@@ -1891,7 +1891,7 @@ try {
   check(
     'every bundled-skill registration names its file and source bucket',
     named.map((entry) => entry.packageName).join(','),
-    'dsh-media,dsh-diagrams,dsh-pdf,dsh-supercollider,dsh-proto-lab,dsh-research,dsh-frontend-craft,dsh-ollama,dsh-sql-server,dsh-image-upscale',
+    'dsh-media,dsh-diagrams,dsh-pdf,dsh-supercollider,dsh-p5js,dsh-openframeworks,dsh-research,dsh-frontend-craft,dsh-ollama,dsh-sql-server,dsh-image-upscale',
   )
 }
 

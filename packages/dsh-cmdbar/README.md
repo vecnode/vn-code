@@ -10,14 +10,15 @@ reads; it runs nothing.
 
 ## What it adds
 
-- **One view**: every `bash` / `pwsh` (foreground and persistent) / `run_code` / `terminal_send` call the
-  conversation recorded, grouped under the human prompt that asked for it, with the tool, the command, the
-  working folder, the duration, a status pill (`running`, `exit N`, `killed · SIG`, `error`, `done`) and the
-  output, clamped to 12 lines with **Show all N lines**. A rail down **both** sides of a row plus a light wash
-  on the head carries one `--dsc-accent` per status — green for exit 0, amber while running, red on a failure,
-  a signal or an error. A row expands on click, `Enter` or `Space` (the head is a `role="button"`) and carries
-  **Copy command** / **Copy output** through `primitives.writeClipboard`, guarded, with **Copied** only for an
-  accepted write. Pointing at a clipped head shows the **whole command** in the browser's own tooltip (the line's
+- **One line per command until you open it.** Every `bash` / `pwsh` (foreground and persistent) / `run_code` /
+  `terminal_send` call the conversation recorded is grouped under the human prompt that asked for it, with the
+  tool, the command, the working folder, the duration and a status pill (`running`, `exit N`, `killed · SIG`,
+  `error`, `done`). **A collapsed row prints NO output and no output actions** — the dock stays a compact
+  transcript. Clicking the row (or `Enter` / `Space`, the head is a `role="button"`) opens it: then all of its
+  output is drawn, with **Copy command** / **Copy output** through `primitives.writeClipboard` (guarded, with
+  **Copied** only for an accepted write). A rail down **both** sides of a row plus a light wash on the head
+  carries one `--dsc-accent` per status — green for exit 0, amber while running, red on a failure, a signal or
+  an error. Pointing at a clipped head shows the **whole command** in the browser's own tooltip (the line's
   `title`), never the agent's description.
 - **One 25px header row**: the glyph and **Agent**, the running pulse, the `⚠` for an unreadable log and the
   failed badge; the counts as one faint line (the one shrinkable item, with an ellipsis); then the **All
@@ -65,6 +66,10 @@ reads; it runs nothing.
   `@deepseek-ai/dsh-shell/render` appends, read only for a **foreground** shell tool; a persistent shell claims
   none and settles as `done`. Output passes the same filter as the host's `TerminalSanitizer` (OSC, escapes and
   CSI removed).
+- **`tool/result` has carried two shapes.** The current harness puts the text blocks directly in
+  `message.content` with `message.isError`; the 0.2 line wrapped them in a `ToolResultBlock` at
+  `message.content[0]`. The fold, and its pure `resultContentOf`, read both — the regression that read only the
+  wrapper made every dropdown empty on 0.3.
 - The panel belongs to the conversation on screen: it **re-points** on a change, keeping its open state, height
   and place, and says **No conversation open** with none. A result whose `tool/call` is outside the tail is
   still a row but names no tool and claims no exit status; sub-agent commands are the sub-agent's session.

@@ -5,7 +5,7 @@
  *
  *   - the five tools (`fe_context`, `fe_detect`, `fe_direction`, `fe_render`,
  *     `fe_artifact`), which are the runtime the vendored skill corpus calls;
- *   - the four routes the Frontend tab reads;
+ *   - the host routes the tools and their checks read; the Frontend tab is gone;
  *   - the bundled `frontend-craft` skill, registered from this package's own
  *     folder so a profile gets it without an install step (the installers also
  *     copy it into $DSH_HOME/skills, which is where a filesystem skill lives).
@@ -32,7 +32,7 @@ export const inject = ['connection', 'tools']
 /** The row's marker, kept in step with package.json by the tracked check. */
 export const PLUGIN_VERSION = PACKAGE_VERSION
 
-/** Every route this plugin owns; the tab names them by hand. */
+/** Every route this plugin owns. */
 const API_ROOT = '/api/dsh-frontend-craft'
 export const STATE_ROUTE = API_ROOT + '/state'
 export const SCAN_ROUTE = API_ROOT + '/scan'
@@ -154,7 +154,7 @@ function json(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
 }
 
-/** The tab's routes. Exact paths: the fetch registry matches exact paths. */
+/** The routes. Exact paths: the fetch registry matches exact paths. */
 export function registerRoutes(deps) {
   const connection = typeof deps.ctx.get === 'function' ? deps.ctx.get('connection') : undefined
   if (!connection || !connection.fetch || typeof connection.fetch.register !== 'function') {
@@ -199,7 +199,7 @@ export function registerRoutes(deps) {
         config: snapshot.config.present,
       }
     } catch (err) {
-      // A tab opened outside a session still gets the corpus facts.
+      // A request outside a session still gets the corpus facts.
       root = null
     }
     return json(200, { ...state, root, platform, directives, artifacts, lastScan: deps.lastScanOf(session), direction: { deal: deps.dealOf(session), pick: deps.pickOf(session) }, render: deps.renderOf(session) })
@@ -244,7 +244,7 @@ export function registerRoutes(deps) {
   register(RULES_ROUTE, ['GET', 'HEAD'], async () => json(200, { ok: true, rules: RULES }))
 
   // The direction round's two halves: what was dealt, and the pick. The deal is
-  // made by `fe_direction` (the agent authors the directions); the tab can only
+  // made by `fe_direction` (the agent authors the directions); the record can only
   // RECORD a choice, which is the one thing a person owns in that round.
   //
   // ONE registration for this path, not two: `connection.fetch` keys routes by

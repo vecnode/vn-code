@@ -197,7 +197,7 @@ export function buildTools(deps = {}) {
   }
 
   /** The one line that says where a person looks at this run. */
-  const lookLine = (slug) => 'Look at it in the right bar: the Research tab (`' + slug + '`). Gates are answered there, not here.'
+  const lookLine = (slug) => 'The run is `' + slug + '`. Gates are answered by a person over POST /api/dsh-research/gate, not here.'
 
   /** What this build offers, reported by every `rs_open` answer that lists it. */
   const capabilities = { tools: TOOL_NAMES, routes: API_ROUTES, formats: FORMATS_READY }
@@ -305,7 +305,7 @@ export function buildTools(deps = {}) {
               lines.push('      ' + item.title)
             }
             lines.push('')
-            lines.push('Next: `rs_open action=status slug=<slug>`, or open the Research tab in the right bar.')
+            lines.push('Next: `rs_open action=status slug=<slug>`, or have the person answer any waiting gate over POST /api/dsh-research/gate.')
           }
           for (const note of state.notes) lines.push('- note: ' + note)
           return {
@@ -413,7 +413,7 @@ export function buildTools(deps = {}) {
     description: [
       'Start a research run: a folder holding the plan, the document and the ledgers, with two frame gates opened for the HUMAN to answer.',
       '`instruction` is the user\'s own request, recorded verbatim in the passport - put their words there, not a paraphrase of them, because that text is what gets quoted back after every pause and compaction.',
-      'The two gates are opened, never answered, by this tool: `g1-rq` (is this the question, and is it yours?) and `g2-intake` (does this document report experiments YOU ran?). They are answered by the person, in the right bar\'s Research tab or over `POST /api/dsh-research/gate` - an agent answering `g2-intake` on a human\'s behalf would make the whole ledger worthless, so the tool refuses to.',
+      'The two gates are opened, never answered, by this tool: `g1-rq` (is this the question, and is it yours?) and `g2-intake` (does this document report experiments YOU ran?). They are answered by the person over `POST /api/dsh-research/gate` - an agent answering `g2-intake` on a human\'s behalf would make the whole ledger worthless, so the tool refuses to.',
       'Nothing is fetched and nothing is installed: this writes a folder and stops.',
     ].join('\n'),
     parameters: {
@@ -880,7 +880,7 @@ export function buildTools(deps = {}) {
         if (answerOf(gatePassport, 'g1-rq') === null) {
           throw new ResearchError(
             'GATE_UNANSWERED',
-            '`g1-rq` is not answered: nobody has confirmed that this is the question the document answers. Open the run\'s Research tab and answer it, then write. ' + lookLine(slug),
+            '`g1-rq` is not answered: nobody has confirmed that this is the question the document answers. The person answers it over POST /api/dsh-research/gate; then write. ' + lookLine(slug),
           )
         }
 
@@ -1222,7 +1222,7 @@ export function buildTools(deps = {}) {
     description: [
       'Build the document. `format=md` is the reader-ready Markdown: citations resolved by the style, the reference list computed from the ledger (never typed by the model), and claim endnotes in a draft. `format=docx` writes a real Office document from the SAME Markdown through this package\'s own OOXML writer - no process is spawned, and two builds of one run are byte-identical. `format=html` writes one self-contained page, no network needed. `format=tex` writes a .tex that needs no bibliography engine, and PRINTS the compile command rather than running it. `ris` / `bib` / `enw` export the run\'s LIBRARY for Zotero, EndNote or pandoc.',
       '`format=package` is not a document format: it assembles the FOLDER a journal wants - an ANONYMIZED manuscript (built with no title block), a title page to fill in, a cover letter computed from the ledger, a checklist, and the run\'s figures copied beside them. It is GATED like a clean build whatever `draft` says, because a submission is the artifact that must not carry a claim nothing has checked.',
-      'TWO DRAFTS, and the difference is the whole point. `draft=watermark` (the default) always builds: it puts a banner at the top and an endnote on every claim naming its status and its rung, so a half-checked document cannot be mistaken for a finished one. `draft=clean` is the mode whose output looks finished, so it REFUSES while the document and its ledger disagree, while a claim a check found unsupported is still in the text, or until a person has answered gate `g3-integrity` - which this call opens, and which is answered in the Research tab.',
+      'TWO DRAFTS, and the difference is the whole point. `draft=watermark` (the default) always builds: it puts a banner at the top and an endnote on every claim naming its status and its rung, so a half-checked document cannot be mistaken for a finished one. `draft=clean` is the mode whose output looks finished, so it REFUSES while the document and its ledger disagree, while a claim a check found unsupported is still in the text, or until a person has answered gate `g3-integrity` - which this call opens, and which a person answers over POST /api/dsh-research/gate.',
       'Every build writes `build/build.json` beside the artifacts: what was built, from the sha256 of which document, and the claim statuses as they were at that moment. A question about a document that was handed to somebody is answerable from the folder.',
       'Nothing leaves this machine and no engine is run: this plugin spawns no process, so a format that needs a LaTeX engine names the command for you to run instead of running it.',
     ].join('\n'),
@@ -1323,7 +1323,7 @@ export function buildTools(deps = {}) {
         lines.push('  build/build.json  (the report above, stored)')
         lines.push('')
         if (draft !== 'clean') {
-          lines.push('This is a DRAFT: the banner and the endnotes are what say so. `draft=clean` needs the document and its ledger to agree, no unsupported claim, and gate `g3-integrity` answered - it is waiting in the Research tab.')
+          lines.push('This is a DRAFT: the banner and the endnotes are what say so. `draft=clean` needs the document and its ledger to agree, no unsupported claim, and gate `g3-integrity` answered - it is waiting for a person to answer over POST /api/dsh-research/gate.')
         }
         return {
           text: lines.join('\n'),

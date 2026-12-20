@@ -13,7 +13,7 @@
 // closed) instead of pretending it passed.
 //
 // Run:  node checks/check-docker-node.mjs
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -66,35 +66,21 @@ const skip = (label, why) => {
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(path.join(here, '..', 'package.json'), 'utf8'))
-const clientSource = readFileSync(path.join(here, '..', 'lib', 'client.js'), 'utf8')
 const API_ROOT = '/api/dsh-docker'
 
 // ---------------------------------------------------------------------------
 // The manifest and the surface
 // ---------------------------------------------------------------------------
 check('the package is a dsh bundle with a patch layer', manifest.dsh && manifest.dsh.bundle && manifest.dsh.bundle.patch, './cordis.patch.yml')
-check('the row declares its browser half', manifest.dsh.client && manifest.dsh.client.platform, 'web')
+check('the Docker tab is removed: the row declares no browser half', manifest.dsh.client === undefined, true)
+check('the Docker tab is removed: no client export', manifest.exports['./client'] === undefined, true)
+check('the Docker tab is removed: no client bundle on disk', existsSync(path.join(here, '..', 'lib', 'client.js')), false)
 check('the row has no npm dependency', manifest.dependencies === undefined && manifest.peerDependencies === undefined, true)
 check('the version constant is the package version', PLUGIN_VERSION, manifest.version)
 check('nine tools are declared', CAPABILITIES.tools.length, 9)
 check('eight routes are declared', API_ROUTES.length, 8)
 check('the routes are exact paths under one root', API_ROUTES.every((route) => route.startsWith(API_ROOT + '/') && !route.includes('*')), true)
 check('the capabilities name what is NOT built', CAPABILITIES.notBuilt.includes('exec') && CAPABILITIES.notBuilt.includes('system prune'), true)
-
-// The client bundle is hand-written; these are the strings that make it a tab of
-// this bar and of this host, and each would silently break the surface if it
-// drifted.
-check('the client is the docker tab type', clientSource.includes("const TYPE_ID = 'dsh-docker'") && clientSource.includes("const KIND = 'docker'"))
-check('the client asks for the guide entry after History (40)', clientSource.includes('order: 40') && clientSource.includes("title: () => 'Docker'"))
-check('the client registers the keyed seats', clientSource.includes('sidebar.right.pane.tab') && clientSource.includes('sidebar.right.pane.tab.title'))
-check('the client API root is the host root', clientSource.includes("const API_ROOT = '/api/dsh-docker'"))
-check(
-  'every host route the tab calls has its client constant',
-  API_ROUTES.filter((route) => route !== API_ROOT + '/health').every((route) => clientSource.includes("'" + route.slice(API_ROOT.length) + "'")),
-  true,
-)
-check('the client renders no remote asset', /https?:\/\//.test(clientSource), false)
-check('the client styles stay under its own prefix', clientSource.includes('.ddk-root{') && clientSource.includes('.ddk-toolbar') === false, true)
 
 // ---------------------------------------------------------------------------
 // Validation: the security boundary

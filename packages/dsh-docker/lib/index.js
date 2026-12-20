@@ -1,7 +1,7 @@
 /**
  * dsh-docker — Node half.
  *
- * One row, nine tools, eight routes and one browser tab. The row exists because
+ * One row, nine tools and eight routes. The row exists because
  * a container engine is the one thing a developer's machine has that neither the
  * harness nor this pack could see: it is a program on PATH with a daemon behind
  * it, and the agent's shell tool can already call it - badly and unsafely, one
@@ -18,11 +18,11 @@
  *   - **a validated command surface.** Nine tools, a fixed verb set, every value
  *     checked against a positive grammar, removals confirmed by repeating the
  *     target, and no `exec`, no `system prune` and no free-form `run`;
- *   - **a tab.** `docker_state`'s answer is rendered as a surface a person can
- *     click: containers, images, logs, inspect, start/stop/remove, pull and run.
+ *   - **host-only.** The Docker tab and its browser half were removed on request;
+ *     the tools, routes and `docker-cli` skill remain.
  *
  * The routes are `/api/dsh-docker/*`, exact paths, behind the harness's session
- * check (the connection service mounts them), and they are the tab's only door.
+ * check (the connection service mounts them).
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -107,7 +107,7 @@ export function createDeps(ctx, options = {}) {
  * `docker_state` is the tool that asks.
  */
 export function activationLine() {
-  return 'active: the docker CLI (or podman when docker is absent) as nine tools and one tab; ask `docker_state` whether this machine\'s engine is up'
+  return 'active: the docker CLI (or podman when docker is absent) as nine host-only tools; ask `docker_state` whether this machine\'s engine is up'
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +297,7 @@ export function registerRoutes(deps) {
     })
   })
 
-  /** What this row offers, for a client that found the route before the tab. */
+  /** What this row offers, for a client calling the route directly. */
   register(HEALTH_ROUTE, ['GET', 'HEAD'], async () => json(200, { ok: true, plugin: name, version: PLUGIN_VERSION, ...CAPABILITIES }))
 
   return () => {

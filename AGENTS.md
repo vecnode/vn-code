@@ -92,8 +92,8 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
   `dsh-frontend-craft` (front-end design: Impeccable's Apache-2.0 corpus vendored
   at a pinned commit plus its 61-rule detector built to WebAssembly inside the
   package, five `fe_*` tools including a headless-browser render that measures
-  contrast/tap targets/overflow, one Frontend tab — no network, no install, no
-  engine download), `dsh-shaders` (GLSL that compiles for real: seven `shader_*`
+  contrast/tap targets/overflow, host-only with no tab — no network, no install,
+  no engine download), `dsh-shaders` (GLSL that compiles for real: seven `shader_*`
   tools over the machine's own browser through ANGLE/SwiftShader, a rung ladder
   that is always stated — `v1-static` / `v2-compiled` / `v3-drawn` /
   `v4-measured` — with diagnostics mapped onto the author's line numbers, five
@@ -123,8 +123,8 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
   `dsh-docker` (Docker or Podman as a surface: nine `docker_*` tools over the
   machine's own CLI, argv-only with every removal confirmed by repeating the
   target, a `docker_start` that launches Docker Desktop or a podman machine and
-  then waits for the **daemon**, and a Docker tab of containers and images with
-  their logs; no `exec`, no `system prune`, no free-form `run`; zero npm
+  then waits for the **daemon**; host-only, with no tab; no `exec`, no
+  `system prune`, no free-form `run`; zero npm
   dependencies and no bundled engine),
   `dsh-sql-server` (SQL Server as a surface: seven `sql_*` tools over a container
   this row owns or the `sqlcmd` already on the PATH, keeping apart the four facts
@@ -161,10 +161,9 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
   record whose every statement must be complete before a submission prints it, a
   verification ladder whose every rung names what it reached plus a calibration set
   that measures the READER rather than the run, the review with its enforced
-  concession protocol, frame gates a PERSON answers in the right bar, eight skills
-  that teach the tool surface, the method layer and the ethics layer, and a Research
-  tab that also edits the document — host half plus UI, no socket, no vendored
-  engine),
+  concession protocol, frame gates a PERSON answers over the gate route, eight skills
+  that teach the tool surface, the method layer and the ethics layer — host-only,
+  with no tab, no socket and no vendored engine),
   `dsh-rust-dev` (Rust as a surface: six tools over the machine's own `cargo`,
   `rustc` and `rustup` — `rust_status` reports the four facts that fail
   independently, `cargo_check` parses `--message-format=json` into codes and
@@ -187,7 +186,7 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
   `scripts/checks/`, never a replacement for it: today thirteen packages ship their
   own (`dsh-supercollider` with four checks, `dsh-research` with seven,
   `dsh-rust-dev` with two, plus `dsh-diagrams`, `dsh-frontend-craft`,
-  `dsh-proto-lab`, `dsh-ocr`, `dsh-wsl`, `dsh-docker`, `dsh-ollama`,
+  `dsh-p5js`, `dsh-openframeworks`, `dsh-audio`, `dsh-ocr`, `dsh-wsl`, `dsh-docker`, `dsh-ollama`,
   `dsh-deliverables`, `dsh-image-upscale` and `dsh-comfyui`), and the pack-wide
   checks still own the routes, the bundle and the manifest.
 - `scripts/` — the launcher (`run-web.*`), and four folders: `console/` (the shared
