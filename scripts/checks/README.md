@@ -43,7 +43,7 @@ Windows PowerShell: `$env:DSH_CHECK_LAUNCH='1'; node scripts/checks/check-node-r
 
 `dsh-docker`, `dsh-wsl`, `dsh-ocr`, `dsh-image-upscale`, `dsh-diagrams`,
 `dsh-frontend-craft`, `dsh-shaders`, `dsh-research`, `dsh-supercollider`,
-`dsh-proto-lab` and `dsh-ollama` each ship their own under
+`dsh-p5js`, `dsh-openframeworks`, `dsh-audio` and `dsh-ollama` each ship their own under
 `packages/<name>/checks/`, run with `npm run check` in that folder. They are
 additional to the list above, never a replacement for it: a host half's fixtures
 and its live skips belong beside the package (see
@@ -55,16 +55,18 @@ assertions rather than observations, parses every skill example, and runs one
 generation against a real daemon only when one answers), and
 the pack-wide checks still own the routes, the bundle and the manifest.
 
-`dsh-proto-lab`'s three carry the pack's **verification ladder** — the claim that a
-run was checked is always stated with how deeply: `t0-structure` (always),
+`dsh-p5js` and `dsh-openframeworks` split the old prototype lab into two plugins;
+between them they carry the pack's **verification ladder** — the claim that a run
+was checked is always stated with how deeply: `t0-structure` (always),
 `t1-parse`, `t2-compile` (a real openFrameworks compile), `t3-render`,
-`t4-measure` (pixels read back, two seeds compared).
+`t4-measure` (pixels read back, two seeds compared). `dsh-p5js` owns the browser
+render check; `dsh-openframeworks` owns the native compile step.
 
 | script | what it proves |
 |---|---|
-| `check-lab-node.mjs` | the runtime contract, the path policy (`..`, absolute, symlink, NUL each refused with its own code), a scaffold + instantiate + lint round for every runtime, the lint **firing** on a deliberately broken run, and the capability model (the ladder, the frame budget, defaults scaled to the host) |
-| `check-lab-examples.mjs` | every committed example and every `lab-run` fenced snippet in the skills, EXECUTED against a stub p5; C++ snippets checked against the openFrameworks vocabulary |
-| `check-lab-render.mjs` | a real browser opens each run's own `index.html` and the canvas is measured: non-blank, more than one colour, the same seed reproduces the same signature, a different seed does not |
+| `check-lab-node.mjs` | the single-runtime contract, the path policy (`..`, absolute, symlink, NUL each refused with its own code), a scaffold + instantiate + lint round, the lint **firing** on a deliberately broken run, the five prefixed tools, and the capability model |
+| `check-lab-examples.mjs` | every committed example and every `lab-run` fenced snippet in the skill, EXECUTED against a stub p5 (p5.js package); C++ snippets checked against the openFrameworks vocabulary (openFrameworks package) |
+| `check-lab-render.mjs` (p5js only) | a real browser opens each run's own `index.html` and the canvas is measured: non-blank, more than one colour, the same seed reproduces the same signature, a different seed does not |
 
 ## The standard a check follows
 

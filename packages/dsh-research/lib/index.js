@@ -141,7 +141,7 @@ export function registerRoutes(options) {
   const { ctx, log } = options
   const connection = ctx.get('connection')
   if (!connection || !connection.fetch || typeof connection.fetch.register !== 'function') {
-    log.warn('no connection service - the Research tab has no routes to read')
+    log.warn('no connection service - the research routes are not registered')
     return () => {}
   }
   const offs = []

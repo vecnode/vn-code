@@ -81,7 +81,7 @@ for exactly three reasons, each with its own code:
 - a claim a check found `unsupported`, `contradicted` or `misattributed` is still in
   the text (`BLOCKING_CLAIMS`);
 - a person has not answered gate `g3-integrity` (`GATE_UNANSWERED`) — this call opens
-  that gate, and only the person answers it, in the Research tab.
+  that gate, and only the person answers it, over `POST /api/dsh-research/gate`.
 
 **Say which of the three it was, and what would clear it — then stop.** Retrying the
 same call changes nothing, and answering the gate yourself is the one thing this
@@ -115,7 +115,7 @@ Files:
 
 This is a DRAFT: the banner and the endnotes are what say so. `draft=clean` needs the
 document and its ledger to agree, no unsupported claim, and gate `g3-integrity`
-answered - it is waiting in the Research tab.
+answered - a person answers it over `POST /api/dsh-research/gate`.
 ```
 
 A `- note:` line is not a failure: that one is the outline warning about a section with

@@ -1,7 +1,7 @@
 ---
 name: research-project
 description: Run a research project as a folder on disk — open the run root first, record the user's own instruction verbatim, open the two frame gates and stop for the human to answer them, and keep the stage the ledger says it is. Use when the user asks to start, resume or check a research run, a paper, a review, a brief, a report, a literature review or a protocol.
-whenToUse: When the user asks for research, a paper or document, a literature review, a protocol or a brief; when an `rs_*` tool is available or the Research tab is mentioned; when a run has to be started, resumed after a pause or compaction, or checked for what it is waiting on.
+whenToUse: When the user asks for research, a paper or document, a literature review, a protocol or a brief; when an `rs_*` tool is available or a research run is mentioned; when a run has to be started, resumed after a pause or compaction, or checked for what it is waiting on.
 ---
 
 # Research runs
@@ -68,8 +68,8 @@ worthless.
 The correct behaviour after `rs_new` is one short message to the user and then
 stop:
 
-- say the run exists, give its path, and say the two questions are waiting in the
-  Research tab in the right bar;
+- say the run exists, give its path, and say the two questions are waiting for the
+  person over `POST /api/dsh-research/gate`;
 - name them, and say the second needs their own words even for a plain "no";
 - do not write `doc/paper.md` past the frame, and do not draft the document
   "while you wait".
@@ -120,18 +120,18 @@ TWO GATES ARE NOW WAITING ON THE USER. Do not answer them, and do not write the 
       - no_experiments_declared: No - this run reports no experiments of mine
       - experiments_declared: Yes - I ran experiments this document reports
 
-Tell the user this, then stop: Look at it in the right bar: the Research tab (`sleep-memory-review`). Gates are answered there, not here.
+Tell the user this, then stop: gates are answered by a person over POST /api/dsh-research/gate; give them the run path and the two waiting questions.
 ```
 
 The reply to the user, and then nothing else:
 
 > I've started the run at
 > `/Users/ana/Desktop/vncode-research/sleep-memory-review` — your request is
-> recorded in it exactly as you wrote it. Two questions are waiting for you in
-> the Research tab in the right bar: whether this is the research question you
-> actually want answered and whether it's yours, and whether this document
-> reports experiments you ran yourself. The second needs your own words even if
-> the answer is just "no". I'll pick the work up once they're answered.
+> recorded in it exactly as you wrote it. Two questions are waiting for you at
+> `POST /api/dsh-research/gate` for this run: whether this is the research
+> question you actually want answered and whether it's yours, and whether this
+> document reports experiments you ran yourself. The second needs your own words
+> even if the answer is just "no". I'll pick the work up once they're answered.
 
 ### Reading a pending gate, and knowing it is answered
 
@@ -143,10 +143,10 @@ WAITING ON YOU - 2 gate(s). The agent must not answer these:
   g2-intake: Does this document report experiments or data analyses that YOU ran yourself?
       (this one needs YOUR words in the answer box, even for a plain yes or no)
 
-Look at it in the right bar: the Research tab (`sleep-memory-review`). Gates are answered there, not here.
+Gates for `sleep-memory-review` are answered by a person over POST /api/dsh-research/gate, not here.
 ```
 
-The user answers `g1-rq` with `confirm` in the tab. The same call now reports the
+The user answers `g1-rq` with `confirm` over `POST /api/dsh-research/gate`. The same call now reports the
 full ledger and one gate left, and the stage is `framing`:
 
 ```text

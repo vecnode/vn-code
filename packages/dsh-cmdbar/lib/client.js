@@ -190,8 +190,6 @@ window.__ModuleLoader__.load({
      * under the "All tools" filter.
      */
     const EXEC_TOOLS = { bash: true, pwsh: true, run_code: true, terminal_send: true }
-    /** Output shown before "Show all" - a command's output is unbounded. */
-    const OUTPUT_CLAMP_LINES = 12
     /** A group caption is one line; the full prompt is one click away. */
     const PROMPT_CLAMP_CHARS = 160
     /** The keys a NON-command tool row summarizes itself with, in order. */
@@ -739,9 +737,9 @@ body.dsc-dragging{cursor:row-resize;user-select:none}
     //
     //   tool/call    { turn, step, callId, name, arguments }   arguments is the
     //                RAW JSON string the model produced
-    //   tool/result  { turn, step, message, error?, meta? }    message.content[0]
-    //                is the ToolResultBlock: its `content` is the output text and
-    //                its `isError` the infrastructure-failure flag
+    //   tool/result  { turn, step, message, error?, meta? }    message.content is
+    //                the text-block list (0.3); the older ToolResultBlock wrapper
+    //                at content[0] is still read for 0.2 logs
     //   user/message { id, role, content, source }             source.kind 'user'
     //                is a real prompt; every other kind is injected context
     //
@@ -914,20 +912,39 @@ body.dsc-dragging{cursor:row-resize;user-select:none}
     /**
      * Apply one `tool/result` event to its entry.
      *
-     * The result's own `content[0]` is the `ToolResultBlock`; its `content` is
-     * the output and its `isError` the failure flag, exactly as the shipped
-     * assembler reads them (`event.data.message.content[0]`).
+     * The session log has carried two shapes for this message, and the bar
+     * reads both: the current `tool` message puts its text blocks DIRECTLY in
+     * `message.content` (`[{ type: 'text', text }]`) and its failure flag on
+     * `message.isError`, while the 0.2 line wrapped that in a single
+     * `ToolResultBlock` at `message.content[0]` with its own `content` and
+     * `isError`. 0.3 dropped the wrapper; reading only the old shape made every
+     * dropdown answer empty. `resultContentOf` accepts either, preferring the
+     * direct blocks when they carry text.
      *
      * The exit marker is read ONLY for a foreground shell tool. A PERSISTENT
      * shell (the same wire tool with no `description`) can report resets and
      * partial output without any single process exit status, so claiming "exit
      * 0" there would be inventing a fact - it settles as `ok` with no pill.
      */
+    function resultContentOf(message) {
+      if (message === null || message === undefined || typeof message !== 'object' || !Array.isArray(message.content)) return { raw: '', isError: false }
+      const messageError = message.isError === true
+      // Current (0.3): message.content is already the text-block list.
+      const direct = textOf(message.content)
+      if (direct !== '') return { raw: direct, isError: messageError }
+      // Older line: one ToolResultBlock whose own content holds the blocks.
+      const block = message.content[0]
+      if (block !== null && typeof block === 'object' && Array.isArray(block.content)) {
+        return { raw: textOf(block.content), isError: messageError || block.isError === true }
+      }
+      return { raw: '', isError: messageError }
+    }
+
     function settleEntry(entry, event, data) {
       const message = data.message
-      const block = message !== null && typeof message === 'object' && Array.isArray(message.content) ? message.content[0] : null
-      const raw = block !== null && typeof block === 'object' ? textOf(block.content) : ''
-      const isError = block !== null && typeof block === 'object' && block.isError === true
+      const result = resultContentOf(message)
+      const raw = result.raw
+      const isError = result.isError
       entry.endedAt = event.time
       entry.durationMs = typeof entry.startedAt === 'number' && event.time >= entry.startedAt ? event.time - entry.startedAt : null
       entry.isError = isError
@@ -1705,8 +1722,10 @@ body.dsc-dragging{cursor:row-resize;user-select:none}
       const row = (entry) => {
         const expanded = open[entry.key] === true
         const lines = entry.output === '' ? [] : entry.output.split('\n')
-        const shown = expanded ? lines : lines.slice(0, OUTPUT_CLAMP_LINES)
-        const hidden = lines.length - shown.length
+        // Collapsed rows are ONE line: the command and its status. Output and
+        // its actions appear only after the reader opens the row, because a
+        // bottom dock full of every command's output is unreadable bloat.
+        const shown = expanded ? lines : []
         const info = statusInfo(entry)
         const duration = formatDuration(entry.durationMs)
         // The command the head CLIPS, shown in full above the output once the row
@@ -1756,25 +1775,23 @@ body.dsc-dragging{cursor:row-resize;user-select:none}
           },
           head,
           fullCommand === null ? null : h('pre', { className: 'dsc-out dsc-outCmd' }, fullCommand),
-          shown.length > 0
+          expanded && shown.length > 0
             ? h('pre', { className: 'dsc-out' }, shown.join('\n'))
-            : entry.status === 'running'
+            : expanded && entry.status === 'running'
               ? h('div', { className: 'dsc-cmdWait' }, entry.background === true ? 'Running in the background\u2026' : 'Running\u2026')
               : null,
-          hidden > 0 ? h('button', { type: 'button', className: 'dsc-link', onClick: () => toggle(entry.key) }, 'Show all ' + String(lines.length) + ' lines') : null,
-          expanded && hidden === 0 && lines.length > OUTPUT_CLAMP_LINES
-            ? h('button', { type: 'button', className: 'dsc-link', onClick: () => toggle(entry.key) }, 'Collapse')
+          expanded
+            ? h(
+                'div',
+                { className: 'dsc-cmdActs' },
+                entry.command === ''
+                  ? null
+                  : h('button', { type: 'button', className: 'dsc-link', onClick: () => copy(entry.command, entry.key + ':cmd') }, copied === entry.key + ':cmd' ? 'Copied' : 'Copy command'),
+                entry.output === ''
+                  ? null
+                  : h('button', { type: 'button', className: 'dsc-link', onClick: () => copy(entry.output, entry.key + ':out') }, copied === entry.key + ':out' ? 'Copied' : 'Copy output'),
+              )
             : null,
-          h(
-            'div',
-            { className: 'dsc-cmdActs' },
-            entry.command === ''
-              ? null
-              : h('button', { type: 'button', className: 'dsc-link', onClick: () => copy(entry.command, entry.key + ':cmd') }, copied === entry.key + ':cmd' ? 'Copied' : 'Copy command'),
-            entry.output === ''
-              ? null
-              : h('button', { type: 'button', className: 'dsc-link', onClick: () => copy(entry.output, entry.key + ':out') }, copied === entry.key + ':out' ? 'Copied' : 'Copy output'),
-          ),
         )
       }
 
@@ -2308,6 +2325,7 @@ body.dsc-dragging{cursor:row-resize;user-select:none}
       parseExecCall,
       parseExitMarker,
       stripAnsi,
+      resultContentOf,
       buildActivityFromEvents,
       activitySignature,
       filterActivity,

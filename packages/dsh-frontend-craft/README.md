@@ -8,9 +8,10 @@ machine already has, and only when `fe_render` measures a page.
 Impeccable is a design skill for AI coding agents by Paul Bakaus, Apache-2.0,
 <https://github.com/pbakaus/impeccable>. This package vendors it at a pinned
 commit and replaces the parts that cannot travel: the downloaded engine binary
-becomes a WebAssembly module built from the same crates, the localhost decision
-page becomes the Frontend tab, and the private world catalog is dropped (and said
-so, below).
+becomes a WebAssembly module built from the same crates, and the private world
+catalog is dropped (and said so, below). **Host-only:** the Frontend tab was
+removed on request; the five tools, their routes and the bundled skill remain,
+and no `dsh.client` or `lib/client.js` is shipped.
 
 ## What it adds
 
@@ -18,7 +19,7 @@ so, below).
 |---|---|
 | **skill** | `frontend-craft`: 24 commands (`init`, `document`, `critique`, `audit`, `polish`, `bolder`, `quieter`, `distill`, `harden`, `onboard`, `animate`, `colorize`, `typeset`, `layout`, `delight`, `overdrive`, `clarify`, `adapt`, `optimize`, `shape`, `extract`, `craft`, `live`, `generate`), the craft floor, the four visitor modes, and the iOS/Android platform references - 41 top-level reference files copied from the pin (45 with the four under `reference/degraded/`) |
 | **tools** | `fe_context` (product truth, design system, surface briefs, config, directives), `fe_detect` (the 61 source rules over a file or folder), `fe_direction` (a deterministic hand from the directions the agent authored, plus one challenger from the local deck), `fe_render` (the page rendered in a throwaway headless browser, measured), `fe_artifact` (read/write + shape-validate `PRODUCT.md`, `DESIGN.md`, a surface brief) |
-| **tab** | **Frontend**: Findings (by file and rule, filters, re-scan), Artifacts (`PRODUCT.md`, `DESIGN.md`, the briefs, with their shape verdict), Directions (the dealt hand, the pick) and Preview (the rendered picture at each viewport, with the measured findings) |
+| **tab** | none — host-only since the Frontend tab was removed; ask the agent for `fe_detect`, `fe_context`, `fe_render`, `fe_direction` or `fe_artifact` |
 | **routes** | `GET /api/dsh-frontend-craft/state`, `POST .../scan`, `GET .../artifacts`, `GET .../rules`, `GET`/`POST .../direction`, `GET .../render-image` |
 
 The 61 rules split 31 `slop` / 30 `quality`: side-tab borders, gradient text,
@@ -114,7 +115,7 @@ Everything else is upstream's words.
   its geometry and colours. It does not write changes back into a dev server.
 
 - **No telemetry, by construction.** There is no code path that could send any:
-  the detector is local, and the tab talks only to this plugin's own routes.
+  the detector is local, and the host tools only serve this plugin's own routes.
 
 ## Install and verify
 
@@ -137,8 +138,9 @@ its seed; and the detector agrees finding-for-finding with the upstream CLI on
 six committed fixtures - including the linked-stylesheet case, which the raw wasm
 export cannot do alone.
 
-From the repository root, `node scripts/checks/check-node-routes.mjs` and
-`check-client-bundles.mjs` also cover this package's row, tools, routes and tab.
+From the repository root, `node scripts/checks/check-node-routes.mjs` covers this
+package's row, tools and routes; `check-client-bundles.mjs` pins that the
+Frontend tab and its browser bundle are gone.
 
 ## Layout
 
@@ -148,7 +150,6 @@ lib/tools.js      fe_context / fe_detect / fe_direction / fe_artifact
 lib/vendor.js     the wasm loader, local-stylesheet inlining, config ignores
 lib/context.js    PRODUCT.md / DESIGN.md / brief reading, validation, directives
 lib/paths.js      the workspace policy and the deterministic source walk
-lib/client.js     the Frontend tab (classic script, no build step)
 lib/vendor/impeccable/  the pinned corpus + the built detector
 skills/frontend-craft/  SKILL.md + 41 references (+4 under reference/degraded/)
 vendor/impeccable/      build.mjs (corpus), build-engine.mjs (wasm), overrides/

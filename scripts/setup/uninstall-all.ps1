@@ -311,7 +311,7 @@ function Remove-From-Profile {
     # Retired bundles: this pack shipped the panel as 'dsh-focus' (renamed to
     # 'dsh-files' in alpha.10) and later as 'dsh-files', which the GUI now ships
     # natively; remove any stale retired name too.
-    $legacyNames = @('dsh-focus', 'dsh-files')
+    $legacyNames = @('dsh-focus', 'dsh-files', 'dsh-proto-lab')
     foreach ($legacy in $legacyNames) {
         if ($installed -contains $legacy) {
             Write-Host "  - removing retired bundle '$legacy' ..."

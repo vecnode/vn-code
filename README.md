@@ -33,16 +33,16 @@ way and what it touches. The exact versions are in
 
 | Package | What it adds |
 |---|---|
-| [`dsh-audio`](packages/dsh-audio/README.md) | Waveform audio tab, plus the Media panel. |
+| [`dsh-audio`](packages/dsh-audio/README.md) | Waveform audio tab drawn by vendored WaveSurfer.js, plus the Media panel. |
 | [`dsh-browser`](packages/dsh-browser/README.md) | Browser tab and `browser_*` tools (shipped, disabled). |
 | [`dsh-cmdbar`](packages/dsh-cmdbar/README.md) | Read-only command bar for the agent's own commands. |
 | [`dsh-comfyui`](packages/dsh-comfyui/README.md) | Seven `comfy_*` tools and six skills for ComfyUI graphs. |
 | [`dsh-deckcraft`](packages/dsh-deckcraft/README.md) | Four `deck_*` tools over the DeckCraft CLI for slides. |
 | [`dsh-deliverables`](packages/dsh-deliverables/README.md) | Review tab: image changes drawn as pictures. |
 | [`dsh-diagrams`](packages/dsh-diagrams/README.md) | Mermaid, TikZ and the Diagram Design kit as `diagram_*` tools. |
-| [`dsh-docker`](packages/dsh-docker/README.md) | Nine `docker_*` tools and a Docker tab (Docker or Podman). |
+| [`dsh-docker`](packages/dsh-docker/README.md) | Nine `docker_*` tools and a skill for Docker or Podman (host-only, no tab). |
 | [`dsh-editor`](packages/dsh-editor/README.md) | CodeMirror 6 editor tabs with Markdown preview and PDF export. |
-| [`dsh-frontend-craft`](packages/dsh-frontend-craft/README.md) | Five `fe_*` tools, a 61-rule detector and the Frontend tab. |
+| [`dsh-frontend-craft`](packages/dsh-frontend-craft/README.md) | Five `fe_*` tools, a 61-rule detector and the bundled skill (host-only, no tab). |
 | [`dsh-gittree`](packages/dsh-gittree/README.md) | Read-only History tab with the workspace commit graph. |
 | [`dsh-huggingface`](packages/dsh-huggingface/README.md) | Five `hf_*` tools over the `hf` CLI and the local HF cache. |
 | [`dsh-hyperframes`](packages/dsh-hyperframes/README.md) | Six `anim_*` tools that author, check and render HyperFrames. |
@@ -53,8 +53,9 @@ way and what it touches. The exact versions are in
 | [`dsh-ocr`](packages/dsh-ocr/README.md) | One `ocr` tool: tesseract or Windows OCR, with caveats stated. |
 | [`dsh-ollama`](packages/dsh-ollama/README.md) | Five `ollama_*` tools over the local Ollama daemon. |
 | [`dsh-open-in-app`](packages/dsh-open-in-app/README.md) | Open In... file-manager entries (Explorer, Finder, xdg-open). |
+| [`dsh-openframeworks`](packages/dsh-openframeworks/README.md) | Five `openframeworks_*` tools and a skill for native openFrameworks prototypes. |
 | [`dsh-pdf`](packages/dsh-pdf/README.md) | Five `pdf_*` tools over pdf.js, plus the PDF reader tab. |
-| [`dsh-proto-lab`](packages/dsh-proto-lab/README.md) | Five `lab_*` tools for p5.js and openFrameworks prototypes. |
+| [`dsh-p5js`](packages/dsh-p5js/README.md) | Five `p5js_*` tools, examples, a skill and the live p5.js tab for browser sketches. |
 | [`dsh-rea`](packages/dsh-rea/README.md) | Five `rea_*` tools over the local REA install, with stored reports. |
 | [`dsh-research`](packages/dsh-research/README.md) | Nine `rs_*` tools over a claim/source ledger, plus eight skills. |
 | [`dsh-rightbar`](packages/dsh-rightbar/README.md) | The right bar: tab strip, docking panel and tab registry. |
@@ -92,7 +93,8 @@ upstream `LICENSE` beside its bytes.
 | **Radiant** — 106 shader pages, 79 extracted fragment sources, MIT, [`pbakaus/radiant`](https://github.com/pbakaus/radiant) | `dsh-shaders` | `node packages/dsh-shaders/vendor/radiant/build.mjs --check` re-derives the catalogue from the committed pages OFFLINE; pages are byte-identical, and the two that are not statically extractable are named with the reason |
 | **shader-skills** — 20 GLSL modules, 11 templates, 11 gallery pieces, 14 references, MIT, [`gokayfem/shader-skills`](https://github.com/gokayfem/shader-skills) | `dsh-shaders` | `node packages/dsh-shaders/vendor/shader-skills/build.mjs --check` re-derives the dependency closure offline, and the catalogue records which gallery piece proves each template |
 | **awesome-glsl** — a 48-link curated index (**no shader code**), MIT, [`vanrez-nez/awesome-glsl`](https://github.com/vanrez-nez/awesome-glsl) | `dsh-shaders` | `node packages/dsh-shaders/vendor/glsl-links/build.mjs --check` proves `links.json` still matches the vendored markdown |
-| **p5.js** 1.11.13 (`lib/vendor/p5.min.js`, LGPL-2.1) | `dsh-proto-lab` | `node packages/dsh-proto-lab/vendor/build.mjs --check` re-hashes the recorded bytes offline. 1.x on purpose: it is the last line with a self-contained classic-script browser build, which is what a run opened straight off the filesystem needs |
+| **p5.js** 1.11.13 (`lib/vendor/p5.min.js`, LGPL-2.1) | `dsh-p5js` | `node packages/dsh-p5js/vendor/build.mjs --check` re-hashes the recorded bytes offline. 1.x on purpose: it is the last line with a self-contained classic-script browser build, which is what a run opened straight off the filesystem needs |
+| **WaveSurfer.js** 8.1.2 (`lib/vendor/wavesurfer.min.js`, BSD-3-Clause) | `dsh-audio` | `node packages/dsh-audio/vendor/build.mjs --check` re-hashes the recorded bytes offline; the audio tab draws with this library instead of a hand-written canvas renderer |
 | **Academic presentation best practices** — David Hirshleifer's checklist (PDF) plus a distilled reference, MIT, [`Gabberflast/academic-pptx-skill`](https://github.com/Gabberflast/academic-pptx-skill) | `dsh-deckcraft` | `node packages/dsh-deckcraft/checks/check-deck.mjs` re-hashes the committed PDF against `reference/SOURCE.md` and asserts the distillation still cites the source |
 | **CodeMirror 6** (`lib/vendor/cm6.min.js`) and the forked shipped client bundles | `dsh-editor`, `dsh-rightbar`, `dsh-open-in-app` | the bundle's own version marker and the forked trees' hashes, both asserted by `scripts/checks/` |
 

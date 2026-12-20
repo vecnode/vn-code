@@ -18,6 +18,11 @@ use serde_json::{Map, Value};
 /// The profile this pack installs into.
 pub(crate) const PROFILE_NAME: &str = "web";
 
+/// Bundle names this pack used to ship and must remove from an old profile:
+/// the removed Files panel, and the combined prototype lab that became the
+/// separate dsh-p5js and dsh-openframeworks bundles.
+const RETIRED_BUNDLES: [&str; 3] = ["dsh-focus", "dsh-files", "dsh-proto-lab"];
+
 /// One bundle this checkout ships.
 #[derive(Debug, Clone)]
 pub(crate) struct RepoPackage {
@@ -178,10 +183,9 @@ fn update_bundles(manifest: &mut Value, packages: &[RepoPackage]) -> Result<(), 
         })
         .unwrap_or_default();
 
-    let retired = ["dsh-focus", "dsh-files"];
     let mut next = Vec::new();
     for name in &old {
-        if retired.contains(&name.as_str()) || next.contains(name) {
+        if RETIRED_BUNDLES.contains(&name.as_str()) || next.contains(name) {
             continue;
         }
         next.push(name.clone());
@@ -212,6 +216,9 @@ fn update_bundles(manifest: &mut Value, packages: &[RepoPackage]) -> Result<(), 
 
 fn update_dependencies(manifest: &mut Value, packages: &[RepoPackage]) -> Result<(), String> {
     let dependencies = ensure_object(manifest, &["dependencies"])?;
+    for name in RETIRED_BUNDLES {
+        dependencies.remove(name);
+    }
     for package in packages {
         let link = format!("link:{}", slash_path(&package.dir));
         let current = dependencies
@@ -234,6 +241,13 @@ fn sync_links(profile_dir: &Path, packages: &[RepoPackage]) -> Result<usize, Str
     fs::create_dir_all(&node_modules)
         .map_err(|error| format!("cannot create {}: {error}", node_modules.display()))?;
     let mut changed = 0;
+    for name in RETIRED_BUNDLES {
+        let link = node_modules.join(name);
+        if fs::symlink_metadata(&link).is_ok() {
+            remove_entry(&link)?;
+            changed += 1;
+        }
+    }
     for package in packages {
         let link = node_modules.join(package.name.split('/').collect::<PathBuf>());
         if let Some(parent) = link.parent() {

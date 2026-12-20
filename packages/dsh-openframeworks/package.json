@@ -1,0 +1,34 @@
+{
+  "name": "dsh-openframeworks",
+  "version": "0.1.0-alpha.1",
+  "description": "openFrameworks prototyping: five openframeworks_* tools that write a run into the lab - three real C++ files (src/main.cpp, src/ofApp.h, src/ofApp.cpp) built with the user's own projectGenerator and make - plus a structural lint, a real g++ syntax check when the framework is installed, and one bundled skill. Host-only, zero npm dependencies, nothing downloaded. p5.js is a separate plugin.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./lab": "./lib/lab.js",
+    "./runtimes": "./lib/runtimes/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "checks",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "check:node": "node checks/check-lab-node.mjs",
+    "check:examples": "node checks/check-lab-examples.mjs",
+    "check": "node checks/check-lab-node.mjs && node checks/check-lab-examples.mjs",
+    "check:all": "npm run check"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

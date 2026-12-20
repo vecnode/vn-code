@@ -1,0 +1,9 @@
+{
+  "name": "dsh-p5js-vendor",
+  "private": true,
+  "description": "Build root for the vendored p5.js library. Run `node build.mjs` from this folder (see packages/dsh-p5js/README.md).",
+  "type": "module",
+  "dependencies": {
+    "p5": "1.11.13"
+  }
+}

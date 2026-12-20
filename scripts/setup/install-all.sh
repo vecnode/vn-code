@@ -437,7 +437,7 @@ add_count=0
 # GUI now ships natively - the right Sidebar has its own Files tab. A profile
 # still listing a retired name would keep its bundle and patch layer mounted next
 # to the current one, so drop it before adding.
-for legacy in dsh-focus dsh-files; do
+for legacy in dsh-focus dsh-files dsh-proto-lab; do
   if is_installed "$legacy"; then
     printf "  - removing retired bundle '%s' ...\n" "$legacy"
     invoke_dsh plugin --profile "$profile_name" remove "$legacy" || fail "could not remove the retired bundle '$legacy'"

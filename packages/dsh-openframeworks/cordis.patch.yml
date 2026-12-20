@@ -1,0 +1,12 @@
+# dsh-openframeworks bundle layer (alpha).
+#
+# One row ('openframeworks') owns the whole openFrameworks plugin: five
+# `openframeworks_*` tools, the bundled openframeworks-prototypes skill and the
+# openFrameworks runtime. It is host-only: no browser half, no tab. p5.js lives
+# in its own package, dsh-p5js, with its own row, tools, skill and preview tab.
+#
+# Nothing shipped is patched, no core row is disabled and nothing is vendored
+# from the harness. A run is generated on this machine and is never committed.
+- insert:
+    - id: openframeworks
+      name: 'dsh-openframeworks'

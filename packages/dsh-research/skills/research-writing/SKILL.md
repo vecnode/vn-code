@@ -144,7 +144,7 @@ refuse:
 
 - **`GATE_UNANSWERED` on `rs_write`** — gate `g1-rq` is not answered, so nobody has
   confirmed the question the document answers. Stop and ask the person once, in one
-  short message, and point them at the Research tab. Do not write around it, do not
+  short message, and point them at `POST /api/dsh-research/gate`. Do not write around it, do not
   write "while you wait", and never answer the gate yourself.
 - **`GATE_UNANSWERED` / `BUILD_BLOCKED` / `BLOCKING_CLAIMS` on `draft=clean`** — a
   clean build needs the document to agree with its ledger, no claim a check found

@@ -1,0 +1,14 @@
+# dsh-p5js bundle layer (alpha).
+#
+# One row ('p5js') owns the whole p5.js plugin: five `p5js_*` tools, the bundled
+# p5js-prototypes skill, the vendored p5.js library and the p5.js preview tab.
+# openFrameworks lives in its own package, dsh-openframeworks, with its own row,
+# tools and skill.
+#
+# Nothing shipped is patched, no core row is disabled and nothing is vendored
+# from the harness. The lab itself is not in this bundle and not in the
+# repository: runs are generated on this machine and .gitignore keeps them out
+# of every commit.
+- insert:
+    - id: p5js
+      name: 'dsh-p5js'

@@ -1,12 +1,13 @@
-# dsh-research (alpha.5)
+# dsh-research (alpha.6)
 
-**Research as a folder the agent fills and the right bar shows — and that you keep,
-open in any session, and edit yourself.**
+**Research as a folder the agent fills — and that you keep, open in any session,
+and edit yourself.** Host-only: the Research tab was removed on request; the
+nine tools, the routes and the eight skills remain.
 
 A run is `RUN.json` plus a `passport.json` that records your instructions and every
 answer **in your own words**. Nine `rs_*` tools work over an append-only claim and
-source ledger; a human answers the frame gates in the Research tab rather than the
-model; every claim in the prose is a span the ledger tracks, so a citation that does
+source ledger; a human answers the frame gates over `POST /api/dsh-research/gate`
+rather than the model; every claim in the prose is a span the ledger tracks, so a citation that does
 not exist cannot be built into a document without being reported by name — and a
 claim that rests on a **number** carries that number as data, so the build prints
 every statistic the document claims instead of leaving it buried in a sentence.
@@ -212,22 +213,14 @@ the **record** first.
   know what your prose reveals"); and the run's `figures/` copied beside them.
   It is **gated like a clean build whatever `draft` says**, because a submission is
   the artifact that must not carry a claim nothing has checked.
-- **The Research tab, and it is editable.** One run at a time, under a status strip
-  (stage, decisions waiting, claims supported, sources, whether the document agrees
-  with its ledger) and six COLLAPSIBLE FAMILIES in the order a run is worked on:
-  **Frame** (the pending gates as a form — question, options, a box for your words, a
-  reason box for an override, Submit — and the answered gates as a timeline, open by
-  default only while something is waiting); **Plan** (the research question itself,
-  the method record's own counts, the disclosure state, the outline with words and
-  claims per section); **Document** (the structure verdict, the files, and the
-  editor); **Evidence** (claims with their status and bindings, sources with whether
-  they can be checked at all); **Build**; and **Provenance** (the passport, quoted
-  untruncated). A family a person closes stays closed across the 1.5 s poll. **A
-  `.md` file under `doc/` or `plan/` opens in an editor in the panel**: the save goes
-  to disk — so it is there in every session and in any editor — and the route answers
-  with the structure verdict the panel shows immediately, naming `span-unrecorded` or
-  `unknown-source` on the spot rather than at the next build. The tab re-reads the
-  run every 1.5 s while it is visible, and stops the moment it is hidden.
+- **The gate route, without a tab.** The Research tab was removed on request,
+  together with its browser bundle (`lib/client.js`, `dsh.client`). A person
+  answers a pending gate by POSTing `{ slug, id, value, text?, reason? }` to
+  `/api/dsh-research/gate`; `rs_open` and `rs_plan` report which gate is waiting,
+  and `rs_build draft=clean` refuses until the person has answered. The run's
+  `doc/` and `plan/` Markdown files stay editable in any editor, and
+  `POST /api/dsh-research/file` saves one and answers with the structure verdict
+  (`span-unrecorded`, `unknown-source`) without waiting for the next build.
 
 ## How it plugs in
 
@@ -238,7 +231,7 @@ the **record** first.
 | tools | 9 (`rs_open`, `rs_new`, `rs_plan`, `rs_read`, `rs_write`, `rs_cite`, `rs_verify`, `rs_review`, `rs_build`) — `rs_plan` also writes the method record, `rs_write` also takes a `statistic` per claim |
 | gates | 3 (two frame, one opened by a clean build — and by `format=package`) |
 | builds | `md`, `docx`, `html`, `tex`, `ris`, `bib`, `enw`, plus `package` (the gated submission folder) — every format it advertises is implemented, and a check asserts that |
-| tab types | 1 (`research`, a page type with no file patterns) |
+| browser half | none — the Research tab was removed; no `dsh.client`, no `lib/client.js`, no right-bar seats |
 | skills | 8 (`research-project`, `research-methods`, `research-ethics`, `research-sources`, `research-writing`, `research-verification`, `research-review`, `research-formats`), registered at activation *and* copied into `$DSH_HOME/skills`; `research-methods` and `research-ethics` each ship a bundled reference |
 | touches | **no** core row disabled, **no** fork, **no** npm dependency, **no** vendored engine, **no** bundled binary |
 
@@ -278,20 +271,12 @@ the **record** first.
 
 ## Limits — what is not here yet
 
-**The design is complete.** Every format this plugin advertises is implemented —
-`md`, `docx`, `html`, `tex`, `ris`, `bib`, `enw`, and the gated `package` folder —
-the eight skills are written, and the last item the design carried, the **headless
-render check** for the Research tab, now runs: `check-research-render.mjs` opens the
-tab in a real Chromium-family browser against a fixture run served by the engine's
-own view code, and **measures the layout** rather than only the payload — the run
-list and its `1 waiting` badge, the selected run's header, the passport's verbatim
-quote, the claims and sources, and the gate form driven the way a person drives it
-(pick the option that overrides the default, watch the reason box appear, pick the
-plain one, watch it go, type, and Submit comes alive). It skips **loudly** on a host
-with no browser or no React UMD build, because a check that downloads one to pass is
-not a check. The pack keeps no alpha-by-alpha design or review document: this
-README, the package's own checks and the eight skills are the record of what the
-engine does and what proves it.
+**The design is complete, and the tab is gone.** Every format this plugin
+advertises is implemented — `md`, `docx`, `html`, `tex`, `ris`, `bib`, `enw`, and
+the gated `package` folder — and the eight skills are written. The Research tab
+and its headless render check (`check-research-render.mjs`) were removed on
+request with the browser bundle; the host routes, the tools and the skills are
+what remain and what the checks below prove.
 
 **It records statistics; it does not recompute them.** Nothing here calculates a
 p-value from a test statistic, checks that `d = 0.61` follows from the means it was
@@ -338,14 +323,13 @@ npm run check:refs       # RIS / BibTeX / MEDLINE / EndNote import and export, r
 npm run check:styles     # every citation style against pinned strings
 npm run check:examples   # every tool call, code and span the skills AND their references teach, against the real surface
 npm run check:judge      # the calibration set, the scorer, and the bars - a perfect judge, a sycophant, a skeptic, and one exactly on each threshold
-npm run check:render     # the Research tab in a REAL browser against a fixture run: the layout measured and the gate form driven (skips loudly with no browser)
-npm run check:all        # all seven
+npm run check:all        # all six
 ```
 
 Then the pack-wide checks that own the area:
 
 ```sh
-node scripts/checks/check-client-bundles.mjs    # the tab and its editor, rendered for real
+node scripts/checks/check-client-bundles.mjs    # pins that the Research tab and its bundle are gone
 node scripts/checks/check-node-routes.mjs       # the manifest and every bundled-skill registration
 node scripts/checks/check-scripts.mjs          # the scripts tree, the console contract
 node scripts/checks/check-no-secrets.mjs
@@ -359,5 +343,4 @@ A case a host cannot run — a symlink without the privilege to create one — s
 With the vncode pack: `scripts\setup\install.bat` (Windows) or `./scripts/setup/install.sh`
 (macOS / Linux) in **that** repository, which discovers this package under
 `packages/`. Nothing has to be installed first, and nothing is downloaded. Then
-restart the harness and open the Research tab, or ask the agent for
-`rs_open action=list`.
+restart the harness and ask the agent for `rs_open action=list`.

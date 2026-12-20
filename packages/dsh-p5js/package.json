@@ -1,0 +1,43 @@
+{
+  "name": "dsh-p5js",
+  "version": "0.1.0-alpha.1",
+  "description": "p5.js prototyping: five p5js_* tools that write a run into the lab - sketches that open in a browser, are seed-reproducible, and get controls from their own params - plus a committed example library, a live p5.js preview tab, and a real headless-browser render check. Zero npm dependencies, nothing downloaded. openFrameworks is a separate plugin.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./lab": "./lib/lab.js",
+    "./runtimes": "./lib/runtimes/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "checks",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "check:node": "node checks/check-lab-node.mjs",
+    "check:examples": "node checks/check-lab-examples.mjs",
+    "check:render": "node checks/check-lab-render.mjs",
+    "check:vendor": "node vendor/build.mjs --check",
+    "check": "node vendor/build.mjs --check && node checks/check-lab-node.mjs && node checks/check-lab-examples.mjs",
+    "check:all": "npm run check && node checks/check-lab-render.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "dsh-rightbar"
+      ]
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

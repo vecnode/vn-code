@@ -4,7 +4,7 @@
  * `run.js` knows a run's FILES, `ledger.js` knows its two ledgers, and `doc.js`
  * knows its document. None of them should know about the others - that is what
  * keeps each one testable on its own - so this module is the one place they are
- * composed into the payload the Research tab polls.
+ * composed into the payload the research routes serve.
  *
  * It exists rather than being assembled inside each caller for one reason: the
  * panel and the `rs_read what=run` tool must see the SAME run. Two composition

@@ -85,7 +85,7 @@ export const STRUCTURE_OF_KIND = {
 
 /**
  * The gates. These are HOST-OWNED data, and the browser half renders whatever
- * this array says - so the question a person answers in the right bar and the
+ * this array says - so the question a person answers over the gate route and the
  * question the tools refuse on can never drift apart.
  *
  * `requiresText` is the fail-closed bit: `g2-intake` demands the user's own words
