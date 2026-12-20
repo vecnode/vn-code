@@ -7,6 +7,10 @@ name: Release
 #
 # This is what "the distribution is this repository" means in practice: the zip carries the
 # pack, the launchers, the checks and the docs, and nothing else is handed out.
+#
+# A release is titled with the bare version ("0.1.8") - no "vncode" and no "v" - while
+# its tag remains v<version>. After publishing, every file attached to an older release
+# is removed: release pages keep their history, but only the newest one keeps files.
 on:
   push:
     tags: ['v*']
@@ -47,7 +51,8 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --draft --title "${STEM} ${TAG}" --generate-notes
+            gh release create "$TAG" --draft --title "${TAG#v}" --generate-notes
+          gh release edit "$TAG" --title "${TAG#v}"
 
   package:
     name: Repository zip
@@ -127,3 +132,25 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           gh release edit "$TAG" --draft=false
+
+      - name: Keep only the latest release's files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          latest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
+          if [ -z "$latest" ]; then
+            echo "No published release found" >&2
+            exit 1
+          fi
+          while IFS= read -r release; do
+            [ -n "$release" ] || continue
+            if [ "$release" = "$latest" ]; then
+              continue
+            fi
+            while IFS= read -r asset; do
+              [ -n "$asset" ] || continue
+              gh release delete-asset "$release" "$asset" --yes
+            done < <(gh release view "$release" --json assets --jq '.assets[].name')
+          done < <(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          echo "Kept release files only on $latest"

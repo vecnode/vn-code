@@ -343,6 +343,12 @@ function checkCi() {
     if (/cargo|rustup|matrix\.target|vncode\.exe/.test(text)) {
       fail('release.yml still builds or names a per-OS binary')
     }
+    if (!text.includes('gh release edit "$TAG" --title "${TAG#v}"')) {
+      fail('release.yml does not title a release with the bare version (x.x.x, without vncode or v)')
+    }
+    if (!text.includes('gh release delete-asset')) {
+      fail('release.yml does not erase older release files and keep only the newest release')
+    }
   }
   console.log(`check-scripts: ci.yml is a node:${major} container, release.yml publishes the repo zip`)
 }
