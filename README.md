@@ -1,38 +1,13 @@
 # vn-code
 
 <p>
-  <img alt="Language: JavaScript" src="https://img.shields.io/badge/language-JavaScript-f7df1e?logo=javascript&logoColor=black"> <img alt="Runtime: Node.js" src="https://img.shields.io/badge/runtime-Node.js-339933?logo=nodedotjs&logoColor=white"> <img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue"> <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
+  <img alt="Language: Rust" src="https://img.shields.io/badge/language-Rust-000000?logo=rust&logoColor=white"> <img alt="Language: JavaScript" src="https://img.shields.io/badge/language-JavaScript-f7df1e?logo=javascript&logoColor=black"> <img alt="Runtime: Node.js" src="https://img.shields.io/badge/runtime-Node.js-339933?logo=nodedotjs&logoColor=white"> <img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue"> <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
 </p>
-
-Agent-Human ADE ⌨️
 
 ![vncode: the plugin pack, a Node application - the vncode README header](./assets/vncode-banner7.png)
 
 
-## Run
-
-| Windows | macOS / Linux |
-|---|---|
-| `scripts\run-web.bat` | `./scripts/run-web.sh` |
-
-`run-web` starts the pinned harness (`npx @deepseek-ai/dsh@<pin> web --no-open`), watches for
-the `dsh web:` ready line and opens **that URL** in Google Chrome, falling back to your default
-browser. Chrome is looked for on PATH, in the standard install folders, and in the App Paths
-registry on Windows; `-DefaultBrowser` skips it and `-NoBrowser` opens nothing.
-
-The harness runs in the **foreground** of that window: Ctrl+C stops it. A machine needs the
-pack installed once - `scripts\setup\install.bat` / `./scripts/setup/install.sh` - and every
-run after that is the one file above. `-Help` lists every flag, `-Port <n>` moves it off the
-default 3080, and `-DshHome <dir>` points one run at another harness home.
-
-The DeepSeek key belongs to the harness, not to the launcher: it resolves `DEEPSEEK_API_KEY`
-from the environment, then a `.env` beside the launcher, then `<home>/.env`. Add one in the
-harness under **Settings > Models**, or put that line in `<home>/.env`.
-
-The URL is opened only when it names a **loopback** address, and the launch token is never
-written to a file - both rules are in [SECURITY.md](SECURITY.md).
-
-## Native companion (optional)
+## Native companion
 
 [`native/`](native/README.md) contains `vn-code`, a pure-safe Rust desktop app built with
 [vn-core](https://github.com/vecnode/vn-core). It starts the pinned DSH **Web harness**
@@ -45,16 +20,6 @@ wait blocks the window.
 cargo run --manifest-path native/Cargo.toml
 ```
 
-On Windows, DSH's sandbox labels the workspace Low. The repository's `.cargo/config.toml`
-keeps Cargo's output in `../.vncode-target`, outside that labeled tree, so
-`cargo build --release` produces a normal-permission executable at
-`../.vncode-target/release/vn-code.exe`; run that copy. See [`native/README.md`](native/README.md).
-
-It needs Rust 1.95 or newer, the checkout (`.dsh-version.json` and `packages/`), Node.js
-and a browser; it finds a matching `@deepseek-ai/dsh` package or installs it once. The web
-harness resolves `DSH_HOME` with the same ladder as `scripts/run-web`, so it reaches the
-same chats. The app's own data folder holds its window preferences and npm cache. It
-cannot attach to a DSH web process that is already running yet.
 
 ## Plugins
 
