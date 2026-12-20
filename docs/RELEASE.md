@@ -1,9 +1,12 @@
 # Cutting a vncode release
 
-**A release is one artefact.** `vncode-<version>.zip` is a `git archive` of the repository
-at the tag, and it is the whole distribution: the pack, the launchers, the docs and the pin.
-Nothing is compiled, so nothing is built per OS: unzipping the zip yields a working
-installation on Windows, macOS and Linux alike, with no second archive and no ship list.
+**A release is one artefact, named with the bare version.** The GitHub release is titled
+`<version>` (for example `0.1.8`) - no `vncode` and no `v` prefix; the tag stays `v<version>`
+because the workflow triggers on `v*`. `vncode-<version>.zip` is a `git archive` of the
+repository at the tag, and it is the whole distribution: the pack, the launchers, the docs
+and the pin. Nothing is compiled, so nothing is built per OS: unzipping the zip yields a
+working installation on Windows, macOS and Linux alike, with no second archive and no ship
+list.
 
 ## What publishing a tag does
 
@@ -17,6 +20,9 @@ installation on Windows, macOS and Linux alike, with no second archive and no sh
    zip is the repository at the tag, not a file list somebody maintains, so it cannot fall
    behind the tree.
 3. **publish** - the release becomes visible with its one artefact attached.
+4. **retain** - the newest published release is found and every file attached to an older
+   release is deleted. Those release pages, notes and tags stay, but only the newest
+   release carries the zip and `SHA256SUMS.txt`.
 
 A tag is the only thing that publishes. There is no separate packaging step to remember,
 and nothing that can fail for one platform while another succeeds.
@@ -47,8 +53,8 @@ Then tag and push; the workflow does the rest:
 
 ```sh
 v=$(node -p "require('./package.json').version")
-git add -A; git commit -m "release: vncode $v"
-git tag -a "v$v" -m "vncode $v"; git push origin main "v$v"
+git add -A; git commit -m "release: $v"
+git tag -a "v$v" -m "$v"; git push origin main "v$v"
 ```
 
 The zip is cut from the tag itself, so a dirty tree cannot leak into a release.
@@ -62,6 +68,9 @@ The zip is cut from the tag itself, so a dirty tree cannot leak into a release.
 - **Do not re-cut a tag** once its archive has been handed to somebody.
 - **Do not attach an artefact after the release is published** - regenerate it from the tag
   instead.
+- **Do not title a release `vncode v<version>` or keep files on an older release.** The
+  release name is the bare `<version>`, and after every publish only the newest published
+  release keeps its files.
 
 [BUILD.md](BUILD.md) is how it runs and how a change is checked; [DEPLOY.md](DEPLOY.md) is
 what a distribution promises; [scripts/checks/README.md](../scripts/checks/README.md) lists

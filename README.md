@@ -4,7 +4,7 @@
   <img alt="Language: Rust" src="https://img.shields.io/badge/language-Rust-000000?logo=rust&logoColor=white"> <img alt="Language: JavaScript" src="https://img.shields.io/badge/language-JavaScript-f7df1e?logo=javascript&logoColor=black"> <img alt="Runtime: Node.js" src="https://img.shields.io/badge/runtime-Node.js-339933?logo=nodedotjs&logoColor=white"> <img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue"> <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
 </p>
 
-![vncode: the Rust launcher for the DeepSeek Harness - the vncode README header](./assets/vncode-banner7.png)
+![vncode: 41 plugins, 69 skills - a Rust application, with plugin and skill lists in two panels](./assets/vncode-banner8.png)
 
 
 ## The vn-code app
