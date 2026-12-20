@@ -195,7 +195,7 @@ struct WebState {
     pid: Option<u32>,
     version: Option<String>,
     repo: Option<String>,
-    launcher: Option<String>,
+    runtime: Option<String>,
     home: Option<String>,
     address: Option<String>,
     port: String,
@@ -211,7 +211,7 @@ impl Default for WebState {
             pid: None,
             version: None,
             repo: None,
-            launcher: None,
+            runtime: None,
             home: None,
             address: None,
             port: String::new(),
@@ -252,20 +252,18 @@ impl App {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         let dsh_home = paths.data_dir.join("dsh-home");
-        // npx keeps its download cache under npm_config_cache. The user's
-        // shared <LocalAppData>\npm-cache is also written by every other
-        // npm/npx on the machine; a locked or stale entry there failed a
-        // harness start with EPERM. Give the web launcher and the installer a
-        // cache this app owns and can recreate.
+        // One-time DSH provisioning (only when no matching package exists on
+        // the machine) uses npm's CLI directly. Give it a cache this app owns
+        // instead of the shared one every other npm process writes.
         let npm_cache = paths.cache_dir.join("npm-cache");
         let npm_cache_error = std::fs::create_dir_all(&npm_cache).err();
         // An executable built inside a DSH-sandboxed Windows workspace carries
         // that workspace's Low mandatory integrity label. Every child it starts
-        // inherits the Low token, so npm cannot write its cache and the harness
-        // cannot write its home. Tell the person before the confusing EPERM.
+        // inherits the Low token, so neither the app nor DSH can write AppData,
+        // TEMP or the harness home. Tell the person before the confusing EPERM.
         let low_integrity = paths.read_only || !writable(&npm_cache);
-        let sdk_worker = Worker::spawn(paths);
-        let web_worker = WebWorker::spawn(npm_cache);
+        let sdk_worker = Worker::spawn(paths.clone());
+        let web_worker = WebWorker::spawn(paths);
         let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
         // If the user already selected an SDK runtime, that is the more
         // specific target; otherwise the web harness is the working default.
@@ -288,9 +286,9 @@ impl App {
             notice: if low_integrity {
                 Some(Notice::warn(
                     "vn-code cannot write its data folder. If this copy was built inside a \
-                     DSH-sandboxed workspace, it inherited a Low integrity label: run \
-                     native/build.ps1 (Windows) or native/build.sh and launch the copy it \
-                     prints.",
+                     DSH-sandboxed workspace, it inherited a Low integrity label: build with \
+                     cargo from the repository root (the repo's .cargo/config.toml puts the \
+                     executable in ../.vncode-target) and run that copy.",
                 ))
             } else {
                 npm_cache_error.map(|error| {
@@ -435,7 +433,7 @@ impl App {
                 pid,
                 version,
                 repo,
-                launcher,
+                runtime,
             } => {
                 if generation != self.web.generation {
                     return;
@@ -445,7 +443,7 @@ impl App {
                 self.web.pid = Some(pid);
                 self.web.version = Some(version.clone());
                 self.web.repo = Some(repo);
-                self.web.launcher = Some(launcher);
+                self.web.runtime = Some(runtime);
                 self.web
                     .push_log(format!("web harness starting: pid {pid}, dsh {version}"));
             }
@@ -571,7 +569,7 @@ impl App {
         self.web.pid = None;
         self.web.version = None;
         self.web.repo = None;
-        self.web.launcher = None;
+        self.web.runtime = None;
         self.web.home = None;
         self.web.address = None;
         self.web.logs.clear();
@@ -1001,9 +999,10 @@ impl App {
                         ui.label(RichText::new("Web harness").strong().color(palette.text));
                         ui.label(
                             RichText::new(
-                                "The app starts the repository's run-web worker, the same \
-                                 launcher as run_web.bat. It keeps the pinned DSH version, the \
-                                 pack home, npx/Node handling, and the Chrome handoff.",
+                                "The app runs the pinned DSH web command directly with Node and \
+                                 the web profile. It links this checkout's bundles and skills \
+                                 into the profile itself; no PowerShell, batch file or npm \
+                                 wrapper is called.",
                             )
                             .small()
                             .color(palette.text_3),
@@ -1013,11 +1012,11 @@ impl App {
                             ui.label(RichText::new("Port").color(palette.text_2));
                             ui.add(
                                 TextEdit::singleline(&mut web.port)
-                                    .hint_text("empty or 0: run-web default")
+                                    .hint_text("empty or 0: DSH default (3080)")
                                     .desired_width(180.0),
                             );
                             ui.label(
-                                RichText::new("Passed to run-web as -Port when set.")
+                                RichText::new("Passed to DSH as --port when set.")
                                     .small()
                                     .color(palette.text_4),
                             );
@@ -1029,18 +1028,18 @@ impl App {
                                 "Harness home",
                                 web.home
                                     .clone()
-                                    .unwrap_or_else(|| "run-web default".into()),
+                                    .unwrap_or_else(|| "~/.dsh".into()),
                             ),
                             ("Repository", web.repo.clone().unwrap_or_else(|| "—".into())),
                             (
-                                "Launcher",
-                                web.launcher.clone().unwrap_or_else(|| "—".into()),
+                                "DSH runtime",
+                                web.runtime.clone().unwrap_or_else(|| "—".into()),
                             ),
                             (
                                 "Address",
                                 web.address
                                     .clone()
-                                    .unwrap_or_else(|| "waiting for run-web".into()),
+                                    .unwrap_or_else(|| "waiting for DSH".into()),
                             ),
                         ];
                         for (label, value) in rows {
@@ -1059,8 +1058,9 @@ impl App {
                         }
                         ui.label(
                             RichText::new(
-                                "The launch token is never shown in the app log. Session \
-                                 control for the web profile stays in the browser.",
+                                "The launch token is passed only to the browser and is never \
+                                 shown in the app log. Session control for the web profile \
+                                 stays in the browser.",
                             )
                             .small()
                             .color(palette.text_4),
@@ -1234,11 +1234,7 @@ impl PageState<'_> {
         let can_start = !active && !self.web.busy;
         let can_stop = active || self.web.busy;
         let version = self.web.version.clone().unwrap_or_else(|| "—".into());
-        let home = self
-            .web
-            .home
-            .clone()
-            .unwrap_or_else(|| "run-web default".into());
+        let home = self.web.home.clone().unwrap_or_else(|| "~/.dsh".into());
         let pid = self
             .web
             .pid
@@ -1255,7 +1251,7 @@ impl PageState<'_> {
                     ui.label(RichText::new("●").size(12.0).color(color));
                     ui.label(RichText::new(state).strong().color(palette.text));
                     ui.label(
-                        RichText::new("Web profile via run-web")
+                        RichText::new("Direct DSH · web profile")
                             .small()
                             .color(palette.text_3),
                     );
@@ -1283,7 +1279,7 @@ impl PageState<'_> {
                     meta(ui, "DSH pin", &version, &palette);
                     meta(ui, "Harness home", &home, &palette);
                     meta(ui, "PID", &pid, &palette);
-                    meta(ui, "Source", "run-web", &palette);
+                    meta(ui, "Source", "DSH CLI", &palette);
                 });
             });
     }
@@ -1551,23 +1547,24 @@ impl PageState<'_> {
                             .strong()
                             .color(palette.text),
                     );
-                    pill(ui, "run-web", palette.text_2, palette.surface_2);
-                    pill(ui, "Chrome handoff", palette.text_2, palette.surface_2);
+                    pill(ui, "direct DSH", palette.text_2, palette.surface_2);
+                    pill(ui, "browser handoff", palette.text_2, palette.surface_2);
                 });
                 ui.separator();
                 ui.label(
                     RichText::new(match self.web.phase {
                         WebPhase::Stopped => {
-                            "Start the web harness to launch the same run-web worker as \
-                             run_web.bat: pinned DSH, pack home, npx and Chrome handoff."
+                            "Start the web harness to run the pinned DSH web command with this \
+                             checkout's profile links and skills: DSH is launched directly with \
+                             Node and the browser opens when the ready line arrives."
                         }
                         WebPhase::Starting => {
-                            "run-web is starting the pinned DSH web harness. Chrome opens when \
-                             the first \"dsh web:\" line arrives."
+                            "DSH is starting the pinned web harness. The browser opens when the \
+                             first \"dsh web:\" line arrives."
                         }
                         WebPhase::Running => {
-                            "The web harness is running. run-web opened the loopback URL in \
-                             Chrome; session work stays in the browser."
+                            "The web harness is running. The app opened the loopback URL in the \
+                             browser; session work stays in the browser."
                         }
                         WebPhase::Exited { .. } => {
                             "The web harness exited. Check the log; Start launches it again."
@@ -1583,29 +1580,26 @@ impl PageState<'_> {
                     ),
                     (
                         "Harness home",
-                        self.web
-                            .home
-                            .clone()
-                            .unwrap_or_else(|| "run-web default".into()),
+                        self.web.home.clone().unwrap_or_else(|| "~/.dsh".into()),
                     ),
                     (
                         "Address",
                         self.web
                             .address
                             .clone()
-                            .unwrap_or_else(|| "waiting for run-web".into()),
+                            .unwrap_or_else(|| "waiting for DSH".into()),
                     ),
                     (
-                        "Launcher",
+                        "DSH runtime",
                         self.web
-                            .launcher
+                            .runtime
                             .clone()
-                            .unwrap_or_else(|| "scripts/run-web".into()),
+                            .unwrap_or_else(|| "searching".into()),
                     ),
                     (
                         "Port",
                         if self.web.port.trim().is_empty() {
-                            "run-web default".to_string()
+                            "DSH default".to_string()
                         } else {
                             self.web.port.trim().to_string()
                         },
@@ -1632,9 +1626,9 @@ impl PageState<'_> {
                 ui.separator();
                 ui.label(
                     RichText::new(
-                        "The app supervises the existing run-web worker; it does not \
-                         reimplement its home selection or version pin. The launch token is \
-                         omitted from the app log.",
+                        "The app runs the pinned DSH package directly with Node, links this \
+                         checkout's bundles into the web profile and copies its skills. The \
+                         launch token is passed only to the browser and omitted from the log.",
                     )
                     .small()
                     .color(palette.text_4),
@@ -1643,8 +1637,8 @@ impl PageState<'_> {
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(
-                            "Skill and plugin inventory is deferred: the current SDK runtime \
-                             protocol does not expose it.",
+                            "Bundles and skills in this checkout are synchronized into the \
+                             profile before DSH starts; no setup script is run.",
                         )
                         .small()
                         .color(palette.text_4),

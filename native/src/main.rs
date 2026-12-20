@@ -13,6 +13,7 @@
 
 mod app;
 mod look;
+mod profile;
 mod web_worker;
 mod worker;
 

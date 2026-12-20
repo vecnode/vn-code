@@ -37,28 +37,30 @@ written to a file - both rules are in [SECURITY.md](SECURITY.md).
 [`native/`](native/README.md) contains `vn-code`, a pure-safe Rust desktop app built with
 [vn-core](https://github.com/vecnode/vn-core) and
 [dsh-rust-sdk](https://github.com/vecnode/dsh-rust-sdk). It has two targets: a **Web
-harness** mode that starts/stops the same `scripts/run-web` worker as `run_web.bat`, and
-an **SDK session** mode that owns a headless `dsh --profile sdk` child for non-prompt
-session control (Resume, New session, working directory, Wait for idle) and live
-observation. Logs and Setup are modals; prompting is disabled. The supervisor threads are
-separate from the egui frame thread, so no SDK call or launcher wait blocks the window.
+harness** mode that starts the pinned DSH web command directly with Node and
+synchronizes this checkout's profile links and skills itself (no PowerShell, batch file
+or npm wrapper), and an **SDK session** mode that owns a headless `dsh --profile sdk`
+child for non-prompt session control (Resume, New session, working directory, Wait for
+idle) and live observation. Logs and Setup are modals; prompting is disabled. The
+supervisor threads are separate from the egui frame thread, so no SDK call or launcher
+wait blocks the window.
 
 ```sh
 cargo run --manifest-path native/Cargo.toml
 ```
 
-On Windows, if the checkout lives inside a DSH-sandboxed workspace, build with
-`powershell -ExecutionPolicy Bypass -File native\build.ps1` and launch the copy
-it prints; an exe built inside that workspace inherits its Low integrity label
-and cannot start the web harness. See [`native/README.md`](native/README.md).
+On Windows, DSH's sandbox labels the workspace Low. The repository's `.cargo/config.toml`
+keeps Cargo's output in `../.vncode-target`, outside that labeled tree, so
+`cargo build --release` produces a normal-permission executable at
+`../.vncode-target/release/vn-code.exe`; run that copy. See [`native/README.md`](native/README.md).
 
-It needs Rust 1.95 or newer. The web target uses the checkout's run-web worker (so
-`.dsh-version.json` and `scripts/run-web` must be present, with Node/npx as run_web
-requires); the SDK target needs a directly executable DSH runtime (a `.exe` on Windows;
-npm's `.cmd`/`.ps1` shim is rejected by the SDK). The app keeps its own data folder and
-harness home for the SDK target, and uses run_web's home for the web target. It cannot
-attach to a DSH web process that is already running yet; skills/plugins inventory and
-session history also wait on upstream protocol APIs.
+It needs Rust 1.95 or newer. The web target needs the checkout (`.dsh-version.json` and
+`packages/`), Node.js and a browser; it finds a matching `@deepseek-ai/dsh` package or
+installs it once. The SDK target needs a directly executable DSH runtime (a `.exe` on
+Windows; npm's `.cmd`/`.ps1` shim is rejected by the SDK). The app keeps its own data
+folder and harness home for the SDK target, and uses the DSH home ladder for the web
+target. It cannot attach to a DSH web process that is already running yet; skills/plugins
+inventory and session history also wait on upstream protocol APIs.
 
 ## Plugins
 
