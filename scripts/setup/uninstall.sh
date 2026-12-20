@@ -8,7 +8,7 @@
 #  It removes ONLY what this pack wrote: a bundle or skill somebody added
 #  themselves is left alone, and no session, setting or credential is touched.
 #
-#  Needs Node.js (>= 22) with npm/npx - NOT PowerShell, ever. The work lives in
+#  Needs Node.js (>= 24.22.3) with npm/npx - NOT PowerShell, ever. The work lives in
 #  uninstall-all.sh beside this file, which uninstall.bat's PowerShell twin
 #  mirrors with uninstall-all.ps1. This file lives in scripts/, so the
 #  repository root is its PARENT folder.

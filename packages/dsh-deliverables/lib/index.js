@@ -1,6 +1,6 @@
 // GENERATED - do not edit by hand.
 //
-// Fork of @deepseek-ai/dsh-client-ui-deliverables@0.2.2-rc.5 (lib/index.js, the Node half) with these
+// Fork of @deepseek-ai/dsh-client-ui-deliverables@0.3.0-rc.4 (lib/index.js, the Node half) with these
 // patches from scripts\sync-vendored.ps1:
 //   - inline remoteErrorOf so the Node half imports no harness package
 // Its browser half is lib/client.js. The pack's bundle layer disables the core
@@ -62,7 +62,7 @@ function registerPresentOpen(ctx) {
 		path: PRESENT_HOST_PATH,
 		methods: ["GET"],
 		requestBody: "buffered",
-		fetch: () => Promise.resolve(Response.json(ctx.sessionController.workspaceDesktop(), { headers: { "cache-control": "no-store" } }))
+		fetch: () => Promise.resolve(Response.json(ctx.desktopFiles.hostDesktop(), { headers: { "cache-control": "no-store" } }))
 	});
 	ctx.connection.fetch.register({
 		path: CHANGED_FILES_PATH,
@@ -124,7 +124,7 @@ function failureStatus(error) {
 */
 async function readTarget(ctx, request, id, seq) {
 	request.signal.throwIfAborted();
-	if (!ctx.sessionController.workspaceDesktop().available) return new Response("Host desktop unavailable.", { status: 409 });
+	if (!ctx.desktopFiles.hostDesktop().available) return new Response("Host desktop unavailable.", { status: 409 });
 	return ctx.sessionQuery.readEvent({
 		sessionId: id,
 		seq,
@@ -142,9 +142,9 @@ async function openVerified(ctx, request, path, action) {
 	const mapped = fs.processPathFromHostPath(path);
 	if (mapped === void 0 || fs.processPath(await fs.resolve(mapped, { signal: request.signal })) !== path) return new Response("Path has no verified Host path.", { status: 422 });
 	request.signal.throwIfAborted();
-	if (request.method === "GET") return Response.json(await ctx.sessionController.workspacePathApplications({ path }, request.signal), { headers: { "cache-control": "no-store" } });
+	if (request.method === "GET") return Response.json(await ctx.desktopFiles.applications({ path }, request.signal), { headers: { "cache-control": "no-store" } });
 	const application = new URL(request.url).searchParams.get("application");
-	await ctx.sessionController.openWorkspacePath({
+	await ctx.desktopFiles.open({
 		path,
 		...action === "reveal" ? { action } : application === null ? {} : { application }
 	}, request.signal);
@@ -164,21 +164,20 @@ async function handlePresentOpen(ctx, request) {
 	try {
 		const read = await readTarget(ctx, request, id, seq);
 		if (read instanceof Response) return read;
-		const { target, session } = read;
+		const { target } = read;
 		const file = target.type === "deliverables/presented" && isPresentedData(target.data) ? target.data.files[index] : void 0;
 		if (!isPresentedFile(file)) return new Response("Presented file not found in this Session result.", { status: 404 });
 		request.signal.throwIfAborted();
-		const { absolutePath: path } = await ctx.workspaceFiles.stat({
-			sessionId: id,
-			workspaceRoot: session.cwd ?? ctx.sandboxPolicy.workspaceRoot
-		}, file.path, request.signal);
+		const scope = await ctx.workspaceFiles.scopeOf(id, request.signal);
+		if (scope === void 0) return new Response("Presented file Session not found.", { status: 404 });
+		const { absolutePath: path } = await ctx.workspaceFiles.stat(scope, file.path, request.signal);
 		return await openVerified(ctx, request, path, action);
 	} catch (error) {
 		request.signal.throwIfAborted();
 		return new Response("Presented file unavailable.", { status: failureStatus(error) });
 	}
 }
-/** The summary one `workspace/changes` event announced, without the Host working directory; 404 once the Host no longer serves it. */
+/** The summary one `workspace/changes` event announced, without its snapshot ids; 404 once the Host no longer serves it. */
 function handleChangesSummary(ctx, request) {
 	const query = new URL(request.url).searchParams;
 	const id = query.get("sessionId");
@@ -186,9 +185,10 @@ function handleChangesSummary(ctx, request) {
 	if (!id || seq === void 0) return new Response("Invalid change summary coordinates.", { status: 400 });
 	const summary = ctx.workspaceChanges.summary(id, seq);
 	if (summary === void 0) return new Response("Change summary unavailable.", { status: 404 });
-	const { turn, files, total, added, deleted } = summary;
+	const { turn, cwd, files, total, added, deleted } = summary;
 	return Response.json({
 		turn,
+		cwd,
 		files,
 		total,
 		added,
@@ -230,7 +230,7 @@ async function handleChangesOpen(ctx, request) {
 	const { id, seq, index } = coordinates;
 	try {
 		request.signal.throwIfAborted();
-		if (!ctx.sessionController.workspaceDesktop().available) return new Response("Host desktop unavailable.", { status: 409 });
+		if (!ctx.desktopFiles.hostDesktop().available) return new Response("Host desktop unavailable.", { status: 409 });
 		const changes = ctx.workspaceChanges.summary(id, seq);
 		if (changes === void 0) return new Response("Change summary unavailable.", { status: 404 });
 		const workspaceRoot = changes.cwd;
@@ -257,7 +257,7 @@ async function handleChangesOpen(ctx, request) {
 const inject = [
 	"connection",
 	"sessionQuery",
-	"sessionController",
+	"desktopFiles",
 	"workspaceFiles",
 	"fs",
 	"sandboxPolicy",

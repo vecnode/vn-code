@@ -2438,8 +2438,8 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
         // ending 1px above the rule. The row still ends at y=40 - the tabs row
         // below still begins there - and the sessionless header, whose empty
         // title row IS that 10px of padding, is left out of both rules.
-        'html .wSkVaW_header:not(.wSkVaW_headerSessionless){padding-top:0}',
-        'html .wSkVaW_header:not(.wSkVaW_headerSessionless) .wSkVaW_titleRow{min-height:40px}',
+        'html .wSkVaW_header:not(.wSkVaW_headerBlank){padding-top:0}',
+        'html .wSkVaW_header:not(.wSkVaW_headerBlank) .wSkVaW_titleRow{min-height:40px}',
         // The middle column: the row keeps exactly the 10px its margin was, and
         // the line is a `.5px` border on a zero-height pseudo at the row's top
         // edge - the band's own weight, no layout, full-bleed.
@@ -2607,6 +2607,12 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
      * identifies the Feedback row (see the block above).
      */
     const PAPER_PLANE_PATH = 'M4.74024 9.11029'
+    /**
+     * The same glyph's sprite id in the 0.3 line: product icons render as
+     * `<svg data-icon="dsw-icon-..."><use ...></svg>` instead of inlining the
+     * path, so the row is matched by the icon's own marker as well.
+     */
+    const PAPER_PLANE_ICON = 'dsw-icon-paper-plane-outline-regular'
 
     /**
      * Install the account-menu override (alpha.21): the shipped **Feedback** row
@@ -2615,12 +2621,17 @@ body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover{background-color:rgba(2
      */
     function installAccountMenu() {
       if (typeof document === 'undefined') return false
-      const icon = 'svg path[d^="' + PAPER_PLANE_PATH + '"]'
+      const iconPath = 'svg path[d^="' + PAPER_PLANE_PATH + '"]'
+      const iconSprite = 'svg[data-icon="' + PAPER_PLANE_ICON + '"]'
       const accountMenu =
         '[role="menu"]>div:has(>button[role="menuitem"] ' +
-        icon +
+        iconPath +
+        '),[role="menu"]>div:has(>button[role="menuitem"] ' +
+        iconSprite +
         '){display:none}[role="menu"] button[role="menuitem"]:has(' +
-        icon +
+        iconPath +
+        '),[role="menu"] button[role="menuitem"]:has(' +
+        iconSprite +
         '){display:none}'
       let tag = null
       try {

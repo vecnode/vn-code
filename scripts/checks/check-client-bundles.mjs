@@ -1,4 +1,4 @@
-﻿// check-client-bundles.mjs - load the pack's browser bundles the way the shell
+// check-client-bundles.mjs - load the pack's browser bundles the way the shell
 // does (module table + factory) and drive them with a REAL React runtime.
 //
 // Why this exists: the client halves have no build step and no type checker, so
@@ -140,6 +140,9 @@ function fakeInlineStyle() {
   Object.defineProperty(style, 'getPropertyValue', {
     value: (name) => (Object.prototype.hasOwnProperty.call(style, name) ? style[name] : ''),
   })
+  Object.defineProperty(style, 'getPropertyPriority', {
+    value: () => '',
+  })
   return style
 }
 
@@ -176,6 +179,13 @@ function fakeDocument() {
         this.children.push(child)
         return child
       },
+      append(...nodes) {
+        this.children.push(...nodes)
+      },
+      prepend(child) {
+        this.children.unshift(child)
+      },
+      replaceWith() {},
       insertBefore(child) {
         this.children.push(child)
         return child
@@ -192,6 +202,10 @@ function fakeDocument() {
     head: {
       children: [],
       appendChild(child) {
+        this.children.push(child)
+        return child
+      },
+      append(child) {
         this.children.push(child)
         return child
       },
@@ -212,6 +226,12 @@ function fakeDocument() {
     // the harness's authenticated route), so the stub must carry it or that
     // resolution is untestable here.
     baseURI: 'http://127.0.0.1:3080/',
+    defaultView: {
+      devicePixelRatio: 1,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+    createElementNS: () => element(),
+    importNode: (node) => node,
   }
 }
 
@@ -294,7 +314,7 @@ function loadBundle(relative, extraRequire) {
         notifySubscribers() {},
       }
     }
-    if (name === '@deepseek-ai/dsh-client-ui-primitives') {
+    if (name === '@deepseek-ai/dsh-client-ui-primitives' || name === '@deepseek-ai/dsh-client-ui-primitives/client') {
       const Null = () => null
       // Menu renders its anchor (the trigger); Tooltip renders its child. Both
       // are enough for a static render to reach the markup a bundle builds, and
@@ -398,6 +418,8 @@ function loadBundle(relative, extraRequire) {
         IconDownloadOutlineRegular: Null,
         IconCheckOutlineRegular: Null,
         IconWarningOutlineRegular: Null,
+        ICON_REGULAR_STROKE: 1.2,
+        ICON_SYMBOLS: {},
       }
     }
     throw new Error('unexpected require in a client bundle: ' + name)
@@ -973,27 +995,11 @@ check('...and the element below it is drawn as an element', headingBody.includes
 // preview pane is the pack's title, so it is checked against the file that ships.
 const repoReadme = readFileSync(path.join(repo, 'README.md'), 'utf8')
 const readmeHeader = editorInternals.splitHtmlBlocks(repoReadme.split('\n\n![vncode')[0])
-check('the README header is one container', readmeHeader.map((block) => block.kind).join(','), 'element')
-// Asserted by BEHAVIOUR, not by block count: the header may gain a `<br>` or a
-// spacer paragraph without this check having to be edited, but the mark must open
-// it and the title must still be Markdown inside it.
-const readmeHeaderChildren = readmeHeader[0].children
+check('the README header keeps its Markdown title', readmeHeader.map((block) => block.kind).join(','), 'markdown,html')
+check('...and the title reaches the Markdown renderer as one', readmeHeader[0].text.trim(), '# vn-code')
 check(
-  '...the mark opens it, as a picture',
-  (readmeHeaderChildren[0].nodes || []).map((node) => node.tag).join('+'),
-  'picture',
-)
-check(
-  '...where every line that is a heading reaches the Markdown renderer as one',
-  readmeHeaderChildren
-    .filter((block) => block.kind === 'markdown')
-    .map((block) => block.text.trim())
-    .join(' | '),
-  '# vn-code',
-)
-check(
-  '...and the authored elements around it are still drawn as elements',
-  readmeHeaderChildren.filter((block) => block.kind === 'html').length >= 2,
+  '...and the badge paragraph is drawn as elements',
+  (readmeHeader[1].nodes || []).some((node) => node.type === 'element' && node.tag === 'p'),
   true,
 )
 const authoredBody = renderToStaticMarkup(
@@ -1880,17 +1886,17 @@ const bandLines = bandTag ? bandTag.textContent : ''
 check('band-lines rule injected', bandLines.includes('.wSkVaW_tabs{margin-top:0;'))
 check(
   'the header hands its top padding to the title row',
-  bandLines.includes('html .wSkVaW_header:not(.wSkVaW_headerSessionless){padding-top:0}'),
+  bandLines.includes('html .wSkVaW_header:not(.wSkVaW_headerBlank){padding-top:0}'),
 )
 check(
   'the middle column\'s title row is the whole 40px top row',
-  bandLines.includes('.wSkVaW_header:not(.wSkVaW_headerSessionless) .wSkVaW_titleRow{min-height:40px}'),
+  bandLines.includes('.wSkVaW_header:not(.wSkVaW_headerBlank) .wSkVaW_titleRow{min-height:40px}'),
 )
 check(
-  'the sessionless header keeps its shipped height',
-  bandLines.includes('.wSkVaW_headerSessionless){padding-top:0}') &&
-    bandLines.includes('.wSkVaW_headerSessionless) .wSkVaW_titleRow{min-height:40px}') &&
-    bandLines.match(/\.wSkVaW_header:not\(\.wSkVaW_headerSessionless\)/g).length === 2,
+  'the blank header keeps its shipped height',
+  bandLines.includes('.wSkVaW_headerBlank){padding-top:0}') &&
+    bandLines.includes('.wSkVaW_headerBlank) .wSkVaW_titleRow{min-height:40px}') &&
+    bandLines.match(/\.wSkVaW_header:not\(\.wSkVaW_headerBlank\)/g).length === 2,
 )
 check(
   'the dock strip centres its chips on the same y=20',
@@ -2224,13 +2230,15 @@ const accountTag = themes.document.head.children.filter((tag) => tag.dataset && 
 const accountMenu = accountTag ? accountTag.textContent : ''
 check('account menu override injected', accountTag !== undefined)
 check(
-  'account menu: the Feedback row is hidden in both shapes',
-  accountMenu.includes('[role="menu"]>div:has(>button[role="menuitem"] svg path[d^="M4.74024 9.11029"]){display:none}') &&
-    accountMenu.includes('[role="menu"] button[role="menuitem"]:has(svg path[d^="M4.74024 9.11029"]){display:none}'),
+  'account menu: the Feedback row is hidden by path and by 0.3 sprite id',
+  accountMenu.includes('[role="menu"]>div:has(>button[role="menuitem"] svg path[d^="M4.74024 9.11029"])') &&
+    accountMenu.includes('[role="menu"] button[role="menuitem"]:has(svg path[d^="M4.74024 9.11029"])') &&
+    accountMenu.includes('[role="menu"]>div:has(>button[role="menuitem"] svg[data-icon="dsw-icon-paper-plane-outline-regular"])') &&
+    accountMenu.includes('[role="menu"] button[role="menuitem"]:has(svg[data-icon="dsw-icon-paper-plane-outline-regular"])'),
 )
 check(
   'account menu: the rule is scoped to a menu row, never to the artwork alone',
-  (accountMenu.match(/\[role="menu"\]/g) || []).length === 2 && accountMenu.includes('[role="menuitem"]'),
+  (accountMenu.match(/\[role="menu"\]/g) || []).length === 4 && accountMenu.includes('[role="menuitem"]'),
 )
 check(
   'account menu: the rule pins no hashed class',
@@ -3257,7 +3265,7 @@ check(
     barSource.includes('typeof keepMounted === "function"') &&
     barSource.includes('dockkit.findTabPane(state, tab.id)'),
 )
-check('right bar hands the limit to the kit', barSource.includes('canSplit:(0,_deepseek_ai_dsh_client_ui_dockkit.canSplit)(surface.layout),'))
+check('right bar hands the limit to the kit', barSource.includes('canSplit:(0,_deepseek_ai_dsh_client_ui_dockkit_client.canSplit)(surface.layout),'))
 check(
   'right bar names the four-pane ceiling',
   barSource.includes('"dock.splitPaneDisabled":`Four panes is the limit`,') &&
@@ -3314,7 +3322,7 @@ check(
 // the float layer inside the panel's stacking context.
 check(
   'right bar fullscreen panel carries the dock layer',
-  /\[data-sidebar-right-panel=fullscreen\]\{--dsh-dockkit-dock-layer:40;z-index:40\}/.test(barSource),
+  /\[data-sidebar-right-panel=fullscreen\]\{--dsh-dockkit-dock-layer:40;z-index:80\}/.test(barSource),
 )
 // ... and 40 is not a taste: measured against the PINNED line, it is above every
 // layer the shell's own bundles declare for persistent chrome, so the composer and
@@ -3342,7 +3350,7 @@ check(
       Number(barLayer[1]) > highest
         ? 'bar ' + barLayer[1] + ' > ' + found.map((entry) => entry.label + ' ' + entry.max).join(', ')
         : 'bar ' + barLayer[1] + ' <= ' + found.map((entry) => entry.label + ' ' + entry.max).join(', '),
-      'bar 40 > ' + found.map((entry) => entry.label + ' ' + entry.max).join(', '),
+      'bar 80 > ' + found.map((entry) => entry.label + ' ' + entry.max).join(', '),
     )
   }
 }
@@ -5932,9 +5940,9 @@ check('the row is keyed media, not audio', A.PANEL_ID, 'media')
     console.log('skip the shipped Plugins row order                      (no core bundle on this host)')
   } else {
     const pluginManager = readFileSync(pluginManagerFile, 'utf8')
-    const at = pluginManager.indexOf('"sidebar.panellist"')
+    const at = pluginManager.search(/sidebar\.panellist/)
     const registration = at === -1 ? '' : pluginManager.slice(at, at + 420)
-    check('the shipped Plugins row still registers at order 0', registration.includes('order: 0'), true)
+    check('the shipped Plugins row still registers at order 0', /order:\s*0\b/.test(registration.replace(/`/g, '')), true)
     check('...so an order below zero is above it', A.PANEL_ORDER < 0, true)
     // The label is what the shell prints in the row AND in its tooltip, so it
     // has to be the plain product name and nothing else.
@@ -6755,7 +6763,15 @@ if (coreThemeBundle === null) {
   const sharedSeats = {}
   const sharedProvided = new Map()
   // ui-theme's durable section: the only thing `adopt()` reads.
-  let durableSection = { preference: 'light', fontSize: 14 }
+  let durableSection = {
+    preference: 'light',
+    fontSize: 14,
+    codeFontSize: 11,
+    terminalFontSize: 13,
+    textFontFamily: '',
+    codeFontFamily: '',
+    terminalFontFamily: '',
+  }
   let durableRevision = 1
   const durableListeners = new Set()
   const realThemeScope = {
@@ -6807,6 +6823,7 @@ if (coreThemeBundle === null) {
   // provider map - so the pack's control really drives the real service.
   const realCtx = {
     effect: (fn) => fn(),
+    inject: () => {},
     on: (event, listener) => {
       if (event === 'theme/change') themeChangeListeners.push(listener)
       return () => {}
@@ -6819,6 +6836,7 @@ if (coreThemeBundle === null) {
     locale: { register: () => () => {} },
     slots: {
       inject: (name, fn) => fn(),
+      provideRoot: () => () => {},
       register(spec, component) {
         sharedSeats[spec.name + '#' + spec.id] = { spec, component }
         return () => {}
@@ -6939,15 +6957,25 @@ if (coreThemeBundle === null) {
 // header. The stub above could not catch it because it carried the same stale
 // names; this check grades the names against the package itself.
 {
-  const primitivesFile = findCoreFile('@deepseek-ai/dsh-client-ui-primitives/lib/index.js')
-  if (primitivesFile === null) {
+  const primitivesIndex = findCoreFile('@deepseek-ai/dsh-client-ui-primitives/lib/index.js')
+  const primitivesClient = findCoreFile('@deepseek-ai/dsh-client-ui-primitives/lib/client.js')
+  if (primitivesIndex === null && primitivesClient === null) {
     console.log('skip the primitives the pack reads (no pinned primitives package on this host)')
   } else {
-    const exported = new Set(
-      ((readFileSync(primitivesFile, 'utf8').split('\n').filter((line) => line.startsWith('export {')).pop() || '').match(
-        /[A-Za-z_$][\w$]*/g,
-      ) || []),
-    )
+    let exported = new Set()
+    if (primitivesIndex !== null) {
+      exported = new Set(
+        ((readFileSync(primitivesIndex, 'utf8').split('\n').filter((line) => line.startsWith('export {')).pop() || '').match(
+          /[A-Za-z_$][\w$]*/g,
+        ) || []),
+      )
+    }
+    // 0.3 renders the primitives from its browser bundle (`exports.Name=` in
+    // lib/client.js); the Node half of the package only has `export { apply }`.
+    if (exported.size <= 50 && primitivesClient !== null) {
+      const source = readFileSync(primitivesClient, 'utf8')
+      exported = new Set([...source.matchAll(/\bexports\.([A-Za-z_$][\w$]*)=/g)].map((match) => match[1]))
+    }
     check('the pinned primitives export a list', exported.size > 50, true)
     const referenced = new Map()
     for (const entry of readdirSync(path.join(repo, 'packages'), { withFileTypes: true })) {
@@ -7148,7 +7176,7 @@ if (coreThemeBundle === null) {
   const renderReview = (files, diff) => renderToStaticMarkup(h(body.component, {
     useTabInfo: () => ({ tab, panel: { id: 'pane-1' } }),
     sessionId: 'session-1',
-    useSessions: (selector) => selector({ byId: { 'session-1': { cwd: 'C:/work/repo' } } }),
+    useSessions: (selector) => selector({ byId: { 'session-1': { cwd: 'C:/work/repo' } }, projectionsBySession: {} }),
     useStore: (selector) => selector({ byTab: { 'tab-review': { index: 0, split: false, wrap: false } } }),
     actions: { navigated() {}, selected() {}, toggledSplit() {}, toggledWrap() {} },
     useChangesSummary: (selector) => selector(new Proxy({}, { get: () => ({ turn: 2, files, total: files.length, added: 0, deleted: 0 }) })),

@@ -10,7 +10,7 @@
 #  again always installs the latest edits, even when the profile already
 #  lists the same version. Passing -Force yourself is still accepted.
 #
-#  Needs Node.js (>= 22) with npm/npx - NOT PowerShell, ever. The work lives in
+#  Needs Node.js (>= 24.22.3) with npm/npx - NOT PowerShell, ever. The work lives in
 #  install-all.sh beside this file, which install.bat's PowerShell twin mirrors
 #  with install-all.ps1. This file lives in scripts/setup/, so the repository root is
 #  its PARENT folder.
