@@ -1,22 +1,23 @@
 # dsh-themes (alpha.31)
 
-**The vncode Web GUI's conversation-header package: four controls on that header, plus the pack's appearance overrides.**
+**The vncode Web GUI's conversation-header package: five controls on that header, plus the pack's appearance overrides.**
 
-All four are occupants of the Session header's `conversation.session.header.utilities` list, which renders in ascending `order` — lower is
+All five are occupants of the Session header's `conversation.session.header.utilities` list, which renders in ascending `order` — lower is
 further left. The package is control and dress only: it forks nothing and disables no core row.
 
 | Occupant | Order | Position |
 |---|---|---|
-| Page zoom | `-40` | leftmost |
-| Screenshot | `-30` | left of Themes |
-| Themes | `-20` | left of Open In… |
+| Page zoom | `-3` | right of the session-panel toggle |
+| Screenshot | `-2` | left of Themes |
+| Themes | `-1` | left of the download seat |
 | Session-log download | `0` | the shipped `session-log-download` seat |
+| Copy session as Markdown | `10` | right of the download seat |
 
-Open In… (`dsh-open-in-app`) is `-10` and dsh-cmdbar's button `30`; no shipped order is changed.
+The shipped session-panel toggle at `-10` is the leftmost header icon; dsh-skills sits at `-9`, schedule at `-5`, themed controls at `-3`, `-2`, `-1`, `0`, the copy icon at `10`, and dsh-cmdbar at `30`. No shipped order is changed.
 
 ## What it adds
 
-- **Themes** (`-20`) — a menu of Light / Dark / System plus every theme in the shipped registry. The package
+- **Themes** (`-1`) — a menu of Light / Dark / System plus every theme in the shipped registry. The package
   registers **Nord**, **Monokai**, **Hacker** and **Cyber** through `ctx.theme.register`, as alias-token overrides on the
   dark base. Hacker is the phosphor CRT (green-cast black, green text, amber and cyan accents); Cyber is the second
   high-contrast programmer palette and deliberately not its twin (blue-cast black, near-white body, magenta brand,
@@ -28,9 +29,10 @@ Open In… (`dsh-open-in-app`) is `-10` and dsh-cmdbar's button `30`; no shipped
   `priority: -10`, so the shipped registration stays mounted (it owns the export) and stops rendering. The
   control resolves `sessionLogDownload` lazily, draws the same preparing / success / error dialog, and is
   disabled when that row is absent.
-- **Screenshot** (`-30`) — `getDisplayMedia` on the current tab, one frame into a canvas, POSTed to this
+- **Copy session as Markdown** (`10`) — one-click icon beside the download seat. It reads the shipped `/api/session.markdown` route and copies through the deferred ClipboardItem write (with `writeClipboard` fallback). The duplicate Copy Session as Markdown and Download session log rows are hidden in the three-dot Session menu, whose Download action already has its own header icon.
+- **Screenshot** (`-2`) — `getDisplayMedia` on the current tab, one frame into a canvas, POSTed to this
   package's host route. The open tooltip bubble is kept out of the frame by `html[data-dsh-screenshot] [role=tooltip]`.
-- **Page zoom** (`-40`) — Chrome's own ladder, cut at both ends: `50, 67, 75, 80, 90, 100, 110, 125, 150, 175,
+- **Page zoom** (`-3`) — Chrome's own ladder, cut at both ends: `50, 67, 75, 80, 90, 100, 110, 125, 150, 175,
   200`. It writes one inline `zoom` on the document element and removes it at 100%. It exists because a browser zoom reflows the whole
   shell while a page zoom does not - the frame keeps its layout, which is what makes it usable on a
   1440px screen; the button sits inside the page it zooms, hence the 200% top rung. The level is kept in `ui-state`'s volatile `pageZoom`, with a

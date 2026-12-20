@@ -558,7 +558,7 @@ const skillsSeat = skillsSeats['conversation.session.header.utilities']
 check('skills button id', skillsSeat.spec.id, 'dsh-skills')
 // THE SEAT: -50 is one step LEFT of the page-zoom control (-40), which is where
 // it was asked to be; the list renders ascending, so nothing else may take it.
-check('skills button order is left of the zoom control', skillsSeat.spec.order, -50)
+check('skills button sits just right of the leftmost session-panel toggle', skillsSeat.spec.order, -9)
 const skillsMarkup = renderToStaticMarkup(h(skillsSeat.component, { sessionId: 'sess-1' }))
 check('skills button renders its glyph', skillsMarkup.includes('data-dsh-skills="button"') && skillsMarkup.includes('aria-label="Skills"'))
 // The modal is opened on the pack's shared surface in its RICH form, and its
@@ -1254,11 +1254,11 @@ themes.exports.apply({
 check(
   'themes header seats',
   Object.keys(themesSeats).join(','),
-  'conversation.session.header.utilities#dsh-themes,conversation.session.header.utilities#dsh-themes-screenshot,conversation.session.header.utilities#dsh-themes-zoom,conversation.session.header.utilities#session-log-download',
+  'conversation.session.header.utilities#dsh-themes,conversation.session.header.utilities#dsh-themes-screenshot,conversation.session.header.utilities#dsh-themes-zoom,conversation.session.header.utilities#session-log-download,conversation.session.header.utilities#dsh-themes-copy-session',
 )
 const themesSpec = themesSeats['conversation.session.header.utilities#dsh-themes'].spec
 check('themes seat id', themesSpec.id, 'dsh-themes')
-check('themes sits left of Open In', themesSpec.order < -10, true)
+check('themes sits right of the leftmost session-panel toggle', themesSpec.order, -1)
 check('themes dictionaries', Object.keys(themeLocales).join(','), 'themes')
 const themesFacade = themesSpec.inject()
 check('themes state is a snapshot source', typeof themesFacade.themeState.getSnapshot, 'function')
@@ -1290,6 +1290,10 @@ const themesCopy = {
   'screenshot.failed': 'The screenshot failed',
   'screenshot.unsupported': 'This browser cannot capture the page here (HTTPS or localhost is required)',
   'screenshot.cancelled': 'The screenshot was cancelled',
+  'copyMarkdown.title': 'Copy session as Markdown',
+  'copyMarkdown.busy': 'Preparing the session Markdown',
+  'copyMarkdown.copied': 'Session copied as Markdown.',
+  'copyMarkdown.failed': 'Could not copy the session as Markdown.',
   'zoom.current': 'Page zoom: {percent}%',
   'zoom.level': 'Current {percent}%',
   'zoom.in': 'Zoom in',
@@ -1540,6 +1544,26 @@ check('download seat draws the success state', renderSeat().includes('Session do
 logEntry = { open: true, status: 'error', error: 'HTTP 500' }
 check('download seat draws the error state', renderSeat().includes('HTTP 500'))
 logEntry = undefined
+
+// --------------------------------------------- Copy-session-as-Markdown icon
+// The shipped three-dot menu entry is gone; this one-click header icon beside
+// the download seat replaces it and reads the same route.
+const copySessionSpec = themesSeats['conversation.session.header.utilities#dsh-themes-copy-session'].spec
+check('copy-session seat id', copySessionSpec.id, 'dsh-themes-copy-session')
+check('copy-session sits beside the download seat', copySessionSpec.order, 10)
+check('copy-session shares the header locale namespace', copySessionSpec.locale, 'themes')
+const CopyMarkdownAction = themesSeats['conversation.session.header.utilities#dsh-themes-copy-session'].component
+const copyMarkup = renderToStaticMarkup(h(CopyMarkdownAction, { sessionId: 's1', t: themesT }))
+check(
+  'copy-session button renders one labelled icon',
+  copyMarkup.includes('class="dst-button"') &&
+    copyMarkup.includes('data-dsh-copy-session-markdown') &&
+    copyMarkup.includes('aria-label="Copy session as Markdown"'),
+)
+check('copy-session button is idle at rest', copyMarkup.includes('aria-busy="false"') && copyMarkup.includes('disabled'), false)
+check('copy-session button opens no menu', copyMarkup.includes('aria-haspopup="menu"'), false)
+check('copy-session copy is registered', themeLocales.themes.en['copyMarkdown.title'], 'Copy session as Markdown')
+check('copy-session copy is in both dictionaries', /Markdown/.test(themeLocales.themes.zh['copyMarkdown.title']), true)
 
 // ------------------------------------------------------ the screenshot control
 // alpha.10: one more occupant of the same list, one order step LEFT of the
@@ -2243,6 +2267,29 @@ check(
 check(
   'account menu: the rule pins no hashed class',
   /[._][A-Za-z0-9]{5,}_/.test(accountMenu) === false && accountMenu.includes('data-menu-item') === false,
+)
+
+// The Session-header menu's Copy Session as Markdown and Download session log
+// rows are hidden in the opened menu (the registry has no removal API). The
+// session-panel hamburger at -10 stays the leftmost pack/core header icon: every
+// pack-owned utility order is above -10 after this request.
+check(
+  'session menu: the duplicate export rows are hidden by their localized labels',
+  themesSource.includes('function installSessionMenu()') &&
+    themesSource.includes('SESSION_MENU_EXPORT_LABELS') &&
+    themesSource.includes('"Copy Session as Markdown"') &&
+    themesSource.includes("'Download session log'") &&
+    themesSource.includes("[role=\"menu\"] button[role=\"menuitem\"]") &&
+    themesSource.includes('button.style.setProperty(\'display\', \'none\', \'important\')') &&
+    themesSource.includes('new MutationObserver(trim)'),
+)
+check(
+  'header order: the session-panel toggle is left of every pack header icon',
+  themesSource.includes('const ZOOM_ORDER = -3') &&
+    themesSource.includes('const SCREENSHOT_ORDER = -2') &&
+    themesSource.includes('const HEADER_ORDER = -1') &&
+    themesSource.includes('const COPY_SESSION_ORDER = 10') &&
+    skillsSeat.spec.order === -9,
 )
 
 // --------------------------------------------------------------- dsh-gittree
@@ -3267,8 +3314,17 @@ check(
   'the Start tab is one full-width column of one-line rows',
   barSource.includes('.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex:auto;justify-content:stretch;align-content:start;align-items:stretch;gap:8px;padding:14px;display:grid;grid-template-columns:minmax(0,1fr);overflow-y:auto}') &&
     barSource.includes('.geFEbW_entryText{flex-direction:row;align-items:baseline;flex:1;gap:8px;min-width:0;display:flex;overflow:hidden}') &&
-    barSource.includes('.geFEbW_entry{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:38px;'),
+  barSource.includes('.geFEbW_entry{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:38px;'),
 )
+{
+  const filesBarSource = readFileSync(path.join(repo, 'packages/dsh-rightbar-files/lib/client.js'), 'utf8')
+  check(
+    'the Files tab shows hidden entries by default on a fresh preference key',
+    filesBarSource.includes('function defaultSearchPreferences(){return{rules:defaultRules(),showHidden:true,respectGitignore:true}}') &&
+      filesBarSource.includes('dsh.sidebar-files.workspace-search.v2') &&
+      filesBarSource.includes('dsh.sidebar-files.workspace-search.v1') === false,
+  )
+}
 const dockTreeSource = readFileSync(path.join(repo, 'packages/dsh-rightbar/vendor/dock-tree.js'), 'utf8')
 // alpha.3, and the reason the cap lift alone was not enough: the kit RENDERS a
 // docked layout with `DockLayout`, which draws one pane or two side by side and

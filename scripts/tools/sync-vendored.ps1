@@ -377,7 +377,23 @@ $vendored = @(
     [pscustomobject]@{
         Name    = 'dsh-rightbar-files'
         Core    = '@deepseek-ai/dsh-client-ui-sidebar-files'
-        Patches = @()
+        Patches = @(
+            # The Files tree follows the reader's show-hidden choice, but the
+            # shipped default hides every dotfile. Start with hidden entries
+            # shown (the eye button still lets the reader hide them again), and
+            # move the preference key so a previously stored `false` cannot
+            # keep them hidden on this pack.
+            [pscustomobject]@{
+                Label   = 'show hidden files by default in the Files tree'
+                Find    = 'function defaultSearchPreferences(){return{rules:defaultRules(),showHidden:false,respectGitignore:true}}'
+                Replace = 'function defaultSearchPreferences(){return{rules:defaultRules(),showHidden:true,respectGitignore:true}}'
+            },
+            [pscustomobject]@{
+                Label   = 'a new preferences key carries the show-hidden default'
+                Find    = 'dsh.sidebar-files.workspace-search.v1'
+                Replace = 'dsh.sidebar-files.workspace-search.v2'
+            }
+        )
     },
     [pscustomobject]@{
         Name    = 'dsh-open-in-app'

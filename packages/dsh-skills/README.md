@@ -2,13 +2,13 @@
 
 **The Skills browser**: the left bar's **Skills** button (`dsh-themes`' band strip) opens a centered modal listing every skill the harness loads for this chat. Pick one to **read its rendered document**, press **Edit** to see and change the source, press **Save** to write it back. A click outside the modal closes it.
 
-This package's own entry point is a **header seat** at `order: -50` in `conversation.session.header.utilities`. When the band is mounted it is that button the band clicks — the band queries `[data-dsh-skills="button"]` — and the header seat is hidden by CSS, because the app should not have two doors to one dialog. A profile without `dsh-themes` keeps the header seat as its only way in.
+This package's own entry point is a **header seat** at `order: -9` in `conversation.session.header.utilities`, just right of the shipped session-panel toggle (which is now the leftmost icon at -10). When the band is mounted it is that button the band clicks — the band queries `[data-dsh-skills="button"]` — and the header seat is hidden by CSS, because the app should not have two doors to one dialog. A profile without `dsh-themes` keeps the header seat as its only way in.
 
 The catalog is the HOST's own `ctx.skills.snapshot({ cwd, scope })` for this conversation, with the session's own project folder and agent scope — the same registry the system prompt and the composer's `/` menu read — so the modal cannot disagree with what the model was given. Every other surface is model-facing or name-only; this is the one that says where a skill lives, which copy won when two are installed under one name, and what its document says.
 
 ## What it adds
 
-- **One header button** at `order: -50` in `conversation.session.header.utilities`, one step left of the page-zoom control at `-40`, which `dsh-themes` owns. The band's Skills button clicks it; with the band mounted, the header seat is hidden so there is exactly one visible entry point.
+- **One header button** at `order: -9` in `conversation.session.header.utilities`, immediately right of the session-panel toggle (-10) and left of page zoom (-3), which `dsh-themes` owns. The band's Skills button clicks it; with the band mounted, the header seat is hidden so there is exactly one visible entry point.
 - **One row per winning skill**, grouped by origin, each carrying its provider, whether the model and the user may invoke it, the absolute file behind it and its size:
 
 | Group | Root |

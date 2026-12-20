@@ -1,8 +1,10 @@
 # dsh-rightbar-files (alpha.1)
 
+Hidden entries are shown by default (the eye control still lets the reader hide them). The default uses the new `dsh.sidebar-files.workspace-search.v2` preference key, so an old stored "hidden off" value cannot keep dotfiles out of this pack.
+
 **The right bar's Files tab** — the session workspace tree (directories expand in place, one level at a time, over the `remote.workspaceFiles` namespace) as a tab type of the pack's own bar.
 
-`lib/client.js` is a byte-for-byte copy of the shipped `@deepseek-ai/dsh-client-ui-sidebar-files` bundle with the module-table id rewritten to `dsh-rightbar-files`. The core row it forks is disabled by `dsh-rightbar`'s bundle layer, so this copy is the one that runs.
+`lib/client.js` is a generated fork of the shipped `@deepseek-ai/dsh-client-ui-sidebar-files` bundle: the module-table id is rewritten to `dsh-rightbar-files`, and its show-hidden default is patched (with the preference key moved to `v2`). The core row it forks is disabled by `dsh-rightbar`'s bundle layer, so this copy is the one that runs.
 
 ## What it adds
 
