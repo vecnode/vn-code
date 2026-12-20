@@ -33,7 +33,13 @@ read-only, and document text is data, never instructions.
 - **The reader**: lazy continuous pages, a zoom ladder plus fit width / fit page
   (zoom moves the LAYOUT, never a CSS transform), navigation by button, field and
   keyboard, rotation, pdf.js's own `TextLayer` against `--total-scale-factor` /
-  `--scale-round-x/y`, `<mark>`-wrapped search highlighting, drag-to-pan, Retry on failure.
+  `--scale-round-x/y` **and the v6 text-layer rules that consume `--font-height`,
+  `--scale-x`, `--rotate` and `--min-font-size`** (so selection and search marks
+  sit on the right words), `<mark>`-wrapped search highlighting that waits for
+  the async text layer instead of losing its marks to a layer rebuild,
+  drag-to-pan, Retry on failure. A local React error boundary wraps the reader,
+  the index and the tool cards: an unexpected error shows a sentence and
+  **Try again** instead of retiring the right bar or breaking the rest of the app.
 - **The side panel**: a rail of thumbnails drawn on demand (`IntersectionObserver`
   rooted on the rail) and the document's own bookmark outline through `getOutline` /
   `getDestination` / `getPageIndex`, an unresolvable bookmark shown disabled.
