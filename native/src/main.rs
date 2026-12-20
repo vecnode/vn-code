@@ -1,12 +1,12 @@
 //! The native companion for the vn-code plugin pack.
 //!
 //! It is a separate, optional consumer of the pack's DSH workflow: a pure-safe
-//! Rust desktop window built on `vn-core`, with the runtime child owned by
-//! `deepseek-harness-sdk` on a dedicated supervisor thread. The Node plugin
-//! pack's install target is untouched.
+//! Rust desktop window built on `vn-core`, with the web harness child owned by
+//! a dedicated supervisor thread. The Node plugin pack's install target is
+//! untouched.
 //!
-//! The SDK client never runs on the egui frame thread. The window sends commands
-//! to a Tokio supervisor and polls bounded events; see `worker.rs`.
+//! The launcher never runs on the egui frame thread. The window sends commands
+//! to the supervisor and polls bounded events; see `web_worker.rs`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -15,7 +15,6 @@ mod app;
 mod look;
 mod profile;
 mod web_worker;
-mod worker;
 
 use app::App;
 use look::{BRAND, apply_controls};
@@ -36,9 +35,10 @@ fn main() -> eframe::Result<()> {
         version: env!("CARGO_PKG_VERSION"),
     };
 
-    // The native app has its own data folder, separate from the Node pack's
-    // portable `<tree>/.vncode` home. The harness home lives below it so this
-    // window never silently shares a user's normal `~/.dsh` profile.
+    // The native app's own data folder holds its window prefs and npm cache.
+    // The web harness resolves DSH_HOME with the same ladder as run-web
+    // (inherited DSH_HOME, then the portable `<tree>/.vncode/home`, then
+    // `~/.dsh`), so it reaches the same sessions and chats.
     let paths = match Paths::for_app("vn-code", "VN_CODE") {
         Ok(paths) => paths,
         Err(error) => {

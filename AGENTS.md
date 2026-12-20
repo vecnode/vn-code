@@ -72,9 +72,9 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
 
 ## Layout
 
-- `native/` — the optional Rust companion app (`vn-code`), built with `vn-core` and the
-  fork's `dsh-rust-sdk` lifecycle branch. It has its own Cargo build, data folder and
-  `README.md`; it is not a plugin bundle and not part of the install target.
+- `native/` — the optional Rust companion app (`vn-code`), built with `vn-core`. It starts
+  the pinned Web harness directly and has its own Cargo build, data folder and `README.md`;
+  it is not a plugin bundle and not part of the install target.
 - `packages/<bundle>/` — one standalone bundle per plugin, each with its own
   one-page README: `dsh-vn-master` (final layer), `dsh-rightbar` +
   `dsh-rightbar-files` (the right bar and its Files tab), `dsh-deliverables`
