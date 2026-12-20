@@ -17,9 +17,10 @@ tree and carries its source, but nothing in the pack launches it. The root
   before the process exits.
 - **The worker boundary is the contract.** Do not add an `.await`, a blocking
   channel receive, or a process spawn to `app.rs`.
-- **Pin the dependencies.** `vn-core` sits at the modal title-bar commit from
-  [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`;
-  `deepseek-harness-sdk` sits at the web-attach commit from
+- **Pin the dependencies.** `vn-core` sits at the modal title-bar, draggable and
+  resizable modal commit from
+  [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on main, just after tag
+  `v0.5.8`; `deepseek-harness-sdk` sits at the web-attach commit from
   [dsh-rust-sdk#41](https://github.com/42ch-dev/dsh-rust-sdk/pull/41). Move both to
   release tags when those changes are released. Update the pins and `Cargo.lock`
   deliberately.

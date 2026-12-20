@@ -3679,12 +3679,12 @@ dependencies = [
 [[package]]
 name = "vn-core"
 version = "0.5.8"
-source = "git+https://github.com/vecnode/vn-core?rev=52f5162c294924f359609bbe4762f376e7f21e0f#52f5162c294924f359609bbe4762f376e7f21e0f"
+source = "git+https://github.com/vecnode/vn-core?rev=8f771353e5d75a5dc1ddb960a33cf0df087b9c30#8f771353e5d75a5dc1ddb960a33cf0df087b9c30"
 
 [[package]]
 name = "vn-docker"
 version = "0.5.8"
-source = "git+https://github.com/vecnode/vn-core?rev=52f5162c294924f359609bbe4762f376e7f21e0f#52f5162c294924f359609bbe4762f376e7f21e0f"
+source = "git+https://github.com/vecnode/vn-core?rev=8f771353e5d75a5dc1ddb960a33cf0df087b9c30#8f771353e5d75a5dc1ddb960a33cf0df087b9c30"
 dependencies = [
  "serde_json",
 ]
@@ -3692,7 +3692,7 @@ dependencies = [
 [[package]]
 name = "vn-platform"
 version = "0.5.8"
-source = "git+https://github.com/vecnode/vn-core?rev=52f5162c294924f359609bbe4762f376e7f21e0f#52f5162c294924f359609bbe4762f376e7f21e0f"
+source = "git+https://github.com/vecnode/vn-core?rev=8f771353e5d75a5dc1ddb960a33cf0df087b9c30#8f771353e5d75a5dc1ddb960a33cf0df087b9c30"
 dependencies = [
  "command-group",
  "fs4",
@@ -3707,7 +3707,7 @@ dependencies = [
 [[package]]
 name = "vn-shell"
 version = "0.5.8"
-source = "git+https://github.com/vecnode/vn-core?rev=52f5162c294924f359609bbe4762f376e7f21e0f#52f5162c294924f359609bbe4762f376e7f21e0f"
+source = "git+https://github.com/vecnode/vn-core?rev=8f771353e5d75a5dc1ddb960a33cf0df087b9c30#8f771353e5d75a5dc1ddb960a33cf0df087b9c30"
 dependencies = [
  "eframe",
  "egui",
@@ -3720,7 +3720,7 @@ dependencies = [
 [[package]]
 name = "vn-ui"
 version = "0.5.8"
-source = "git+https://github.com/vecnode/vn-core?rev=52f5162c294924f359609bbe4762f376e7f21e0f#52f5162c294924f359609bbe4762f376e7f21e0f"
+source = "git+https://github.com/vecnode/vn-core?rev=8f771353e5d75a5dc1ddb960a33cf0df087b9c30#8f771353e5d75a5dc1ddb960a33cf0df087b9c30"
 dependencies = [
  "egui",
  "vn-core",

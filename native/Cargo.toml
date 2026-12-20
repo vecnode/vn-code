@@ -9,10 +9,10 @@ publish = false
 
 [dependencies]
 # The suite's shared foundation: brand, theme, window shell, and data paths.
-vn-core = { git = "https://github.com/vecnode/vn-core", rev = "52f5162c294924f359609bbe4762f376e7f21e0f", package = "vn-core" }
-vn-platform = { git = "https://github.com/vecnode/vn-core", rev = "52f5162c294924f359609bbe4762f376e7f21e0f", package = "vn-platform" }
-vn-shell = { git = "https://github.com/vecnode/vn-core", rev = "52f5162c294924f359609bbe4762f376e7f21e0f", package = "vn-shell" }
-vn-ui = { git = "https://github.com/vecnode/vn-core", rev = "52f5162c294924f359609bbe4762f376e7f21e0f", package = "vn-ui" }
+vn-core = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-core" }
+vn-platform = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-platform" }
+vn-shell = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-shell" }
+vn-ui = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-ui" }
 command-group = { version = "5.0.1", features = ["with-tokio"] }
 serde_json = "1"
 ruzstd = "0.9.1"
