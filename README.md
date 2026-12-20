@@ -1,7 +1,7 @@
 # vn-code
 
 <p>
-  <img alt="Language: JavaScript" src="https://img.shields.io/badge/language-JavaScript-f7df1e?logo=javascript&logoColor=black"> <img alt="Runtime: Node.js" src="https://img.shields.io/badge/runtime-Node.js-339933?logo=nodedotjs&logoColor=white"> <img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue"> <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey"> <img alt="DeepSeek Harness 0.2.2-rc.5" src="https://img.shields.io/badge/dsh-0.2.2--rc.5-4f8cff">
+  <img alt="Language: JavaScript" src="https://img.shields.io/badge/language-JavaScript-f7df1e?logo=javascript&logoColor=black"> <img alt="Runtime: Node.js" src="https://img.shields.io/badge/runtime-Node.js-339933?logo=nodedotjs&logoColor=white"> <img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue"> <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
 </p>
 
 Agent-Human ADE ⌨️
@@ -46,6 +46,11 @@ separate from the egui frame thread, so no SDK call or launcher wait blocks the 
 ```sh
 cargo run --manifest-path native/Cargo.toml
 ```
+
+On Windows, if the checkout lives inside a DSH-sandboxed workspace, build with
+`powershell -ExecutionPolicy Bypass -File native\build.ps1` and launch the copy
+it prints; an exe built inside that workspace inherits its Low integrity label
+and cannot start the web harness. See [`native/README.md`](native/README.md).
 
 It needs Rust 1.95 or newer. The web target uses the checkout's run-web worker (so
 `.dsh-version.json` and `scripts/run-web` must be present, with Node/npx as run_web

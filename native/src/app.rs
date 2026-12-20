@@ -6,7 +6,7 @@
 //! supervisor threads own all async I/O and the harness process trees.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
@@ -259,6 +259,11 @@ impl App {
         // cache this app owns and can recreate.
         let npm_cache = paths.cache_dir.join("npm-cache");
         let npm_cache_error = std::fs::create_dir_all(&npm_cache).err();
+        // An executable built inside a DSH-sandboxed Windows workspace carries
+        // that workspace's Low mandatory integrity label. Every child it starts
+        // inherits the Low token, so npm cannot write its cache and the harness
+        // cannot write its home. Tell the person before the confusing EPERM.
+        let low_integrity = paths.read_only || !writable(&npm_cache);
         let sdk_worker = Worker::spawn(paths);
         let web_worker = WebWorker::spawn(npm_cache);
         let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
@@ -280,8 +285,18 @@ impl App {
             web: WebState::default(),
             log_open: false,
             setup_open: false,
-            notice: npm_cache_error
-                .map(|error| Notice::warn(format!("could not create the app npm cache: {error}"))),
+            notice: if low_integrity {
+                Some(Notice::warn(
+                    "vn-code cannot write its data folder. If this copy was built inside a \
+                     DSH-sandboxed workspace, it inherited a Low integrity label: run \
+                     native/build.ps1 (Windows) or native/build.sh and launch the copy it \
+                     prints.",
+                ))
+            } else {
+                npm_cache_error.map(|error| {
+                    Notice::warn(format!("could not create the app npm cache: {error}"))
+                })
+            },
         }
     }
 
@@ -1636,6 +1651,19 @@ impl PageState<'_> {
                     );
                 }
             });
+    }
+}
+
+/// True when `dir` exists and accepts a real file write. A Low-integrity
+/// process gets Access Denied here even though the account owns the folder.
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".vncode-write-probe-{}", std::process::id()));
+    match std::fs::write(&probe, b"") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
     }
 }
 
