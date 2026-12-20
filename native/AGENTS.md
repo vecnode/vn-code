@@ -32,6 +32,11 @@ it. The root `AGENTS.md` still owns the plugin pack; this file owns this crate.
 - **Never surface the web launch token.** `web_worker.rs` strips token values
   before emitting log lines and exposes only the loopback origin. Keep the
   redaction and never write launcher output to disk.
+- **Own the npm cache.** Both children that run npm/npx (the run-web worker and
+  the installer) get `npm_config_cache` pointing at
+  `<paths.cache_dir>/npm-cache`, created by the app. The shared user npm cache
+  is written concurrently by every other npm run and has produced EPERM start
+  failures; do not remove this override or point it at the shared cache.
 - **Keep the plugin pack untouched.** No native code enters `packages/`,
   `scripts/`, the profile loader, or the release zip.
 - **One target at a time, no prompts.** The target switch stays disabled while a

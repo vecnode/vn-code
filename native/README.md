@@ -30,6 +30,11 @@ is a separate consumer for people who want a native control surface.
   the log). A live link into this checkout is what makes code edits, bundled
   skills and plugin rows load on the next boot; a stale link to a moved or
   deleted checkout used to load none of them.
+- **Its own npm cache:** run-web and the installer receive
+  `npm_config_cache=<app cache>/npm-cache`, a directory this app creates and
+  owns. The machine's shared `npm-cache` is written by every other npm/npx run
+  and a stale or locked entry there failed a harness start with `EPERM`; the
+  app's cache is not shared with them.
 - **SDK session:** Start/Stop owns a headless `dsh --profile sdk` child. Resume a
   session id, create a new session, read or set its working directory, and wait
   for its tree to become idle. Prompting is deliberately disabled.

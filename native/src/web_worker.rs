@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use command_group::{AsyncCommandGroup, AsyncGroupChild};
 use serde_json::Value;
@@ -83,11 +85,12 @@ pub(crate) struct WebWorker {
 
 impl WebWorker {
     /// Start the supervisor thread. It owns its own Tokio runtime and the
-    /// launcher child for as long as the window is open.
-    pub(crate) fn spawn() -> Self {
+    /// launcher child for as long as the window is open. `npm_cache` is the
+    /// app-owned directory npx and the installer use for their download cache.
+    pub(crate) fn spawn(npm_cache: PathBuf) -> Self {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::channel();
-        let thread = thread::spawn(move || run_worker(command_rx, event_tx));
+        let thread = thread::spawn(move || run_worker(command_rx, event_tx, npm_cache));
         Self {
             commands: command_tx,
             events: event_rx,
@@ -111,7 +114,7 @@ impl Drop for WebWorker {
     }
 }
 
-fn run_worker(mut commands: UnboundedReceiver<Command>, events: Sender<Event>) {
+fn run_worker(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, npm_cache: PathBuf) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -130,7 +133,7 @@ fn run_worker(mut commands: UnboundedReceiver<Command>, events: Sender<Event>) {
         while let Some(command) = commands.recv().await {
             match command {
                 Command::Start { generation, port } => {
-                    if run_one(generation, port, &mut commands, &events).await {
+                    if run_one(generation, port, &npm_cache, &mut commands, &events).await {
                         break;
                     }
                 }
@@ -146,6 +149,7 @@ fn run_worker(mut commands: UnboundedReceiver<Command>, events: Sender<Event>) {
 async fn run_one(
     generation: u64,
     port: Option<u16>,
+    npm_cache: &Path,
     commands: &mut UnboundedReceiver<Command>,
     events: &Sender<Event>,
 ) -> bool {
@@ -176,7 +180,11 @@ async fn run_one(
                         .to_string(),
                 stderr: false,
             });
-            match sync_pack(&root, &installer, home, commands, events, generation).await {
+            match sync_pack(
+                &root, &installer, home, npm_cache, commands, events, generation,
+            )
+            .await
+            {
                 SyncOutcome::Done(true) => {
                     let _ = events.send(Event::Output {
                         generation,
@@ -198,70 +206,145 @@ async fn run_one(
 
     let script = root.join("scripts").join(LAUNCHER);
 
-    let mut command = launcher_command(&root, &script, port, home.as_deref());
-    command
-        .current_dir(&root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    // A shared npm cache can still refuse a write for a moment (antivirus,
+    // another npm process, a stale entry). npx failing there exits non-zero
+    // before the harness ever starts, so one retry after a short pause turns a
+    // transient EPERM into a working start instead of a failed one.
+    const START_ATTEMPTS: u8 = 2;
+    for attempt in 0..START_ATTEMPTS {
+        let capture = OutputCapture::default();
+        let mut command = launcher_command(&root, &script, port, home.as_deref(), npm_cache);
+        command
+            .current_dir(&root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
-    // The creation flags belong to command-group's builder, not to the
-    // `Command`. Its `spawn` calls `creation_flags(self.creation_flags |
-    // CREATE_SUSPENDED)`, which OVERWRITES anything set on the Command before
-    // `group_spawn()`. Setting CREATE_NO_WINDOW there was therefore lost: this
-    // GUI-subsystem app (windows_subsystem = "windows") spawned the console
-    // PowerShell without the flag, so Windows gave the launcher a brand-new,
-    // visible, EMPTY console window while all its output went to the app's
-    // piped log. Closing that window killed the launcher (and npx with it).
-    // Keep the flag on the builder, and keep kill-on-drop there too so the job
-    // object terminates the whole launcher tree if the child is dropped.
-    let mut group = command.group();
-    #[cfg(windows)]
-    group.creation_flags(CREATE_NO_WINDOW);
-    group.kill_on_drop(true);
+        // The creation flags belong to command-group's builder, not to the
+        // `Command`. Its `spawn` calls `creation_flags(self.creation_flags |
+        // CREATE_SUSPENDED)`, which OVERWRITES anything set on the Command before
+        // `group_spawn()`. Setting CREATE_NO_WINDOW there was therefore lost: this
+        // GUI-subsystem app (windows_subsystem = "windows") spawned the console
+        // PowerShell without the flag, so Windows gave the launcher a brand-new,
+        // visible, EMPTY console window while all its output went to the app's
+        // piped log. Closing that window killed the launcher (and npx with it).
+        // Keep the flag on the builder, and keep kill-on-drop there too so the job
+        // object terminates the whole launcher tree if the child is dropped.
+        let mut group = command.group();
+        #[cfg(windows)]
+        group.creation_flags(CREATE_NO_WINDOW);
+        group.kill_on_drop(true);
 
-    let mut child = match group.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            let _ = events.send(Event::Error {
-                generation: Some(generation),
-                message: format!("could not start scripts/run-web: {error}"),
-            });
-            return false;
-        }
-    };
-    let pid = child.id().unwrap_or(0);
-    let _ = events.send(Event::Started {
-        generation,
-        pid,
-        version,
-        repo: root.display().to_string(),
-        launcher: script.display().to_string(),
-    });
-
-    if let Some(stdout) = child.inner().stdout.take() {
-        forward_lines(stdout, &root, events, generation, false);
-    }
-    if let Some(stderr) = child.inner().stderr.take() {
-        forward_lines(stderr, &root, events, generation, true);
-    }
-
-    match wait_or_stop(&mut child, commands).await {
-        WaitOutcome::Exited(status) => {
-            if let Some(status) = status {
-                let _ = events.send(Event::Exited {
-                    generation,
-                    success: status.success(),
-                    code: status.code(),
+        let mut child = match group.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = events.send(Event::Error {
+                    generation: Some(generation),
+                    message: format!("could not start scripts/run-web: {error}"),
                 });
+                return false;
             }
-            false
+        };
+        let pid = child.id().unwrap_or(0);
+        let _ = events.send(Event::Started {
+            generation,
+            pid,
+            version: version.clone(),
+            repo: root.display().to_string(),
+            launcher: script.display().to_string(),
+        });
+
+        let mut readers = Vec::new();
+        if let Some(stdout) = child.inner().stdout.take() {
+            readers.push(forward_lines(
+                stdout,
+                &root,
+                events,
+                generation,
+                false,
+                Some(capture.clone()),
+            ));
         }
-        WaitOutcome::Stopped { shutdown } => {
-            let _ = child.kill().await;
-            let _ = events.send(Event::Stopped { generation });
-            shutdown
+        if let Some(stderr) = child.inner().stderr.take() {
+            readers.push(forward_lines(
+                stderr,
+                &root,
+                events,
+                generation,
+                true,
+                Some(capture.clone()),
+            ));
         }
+
+        match wait_or_stop(&mut child, commands).await {
+            WaitOutcome::Exited(status) => {
+                // Drain the pipes so the cache-error check sees every line
+                // the failed start printed.
+                for reader in readers {
+                    let _ = reader.await;
+                }
+                if let Some(status) = status {
+                    if !status.success()
+                        && attempt + 1 < START_ATTEMPTS
+                        && capture.npm_cache_blocked()
+                    {
+                        let _ = events.send(Event::Output {
+                            generation,
+                            line: "vn-code: npm could not write its cache (EPERM); retrying the harness start"
+                                .to_string(),
+                            stderr: true,
+                        });
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                    let _ = events.send(Event::Exited {
+                        generation,
+                        success: status.success(),
+                        code: status.code(),
+                    });
+                }
+                return false;
+            }
+            WaitOutcome::Stopped { shutdown } => {
+                let _ = child.kill().await;
+                for reader in readers {
+                    let _ = reader.await;
+                }
+                let _ = events.send(Event::Stopped { generation });
+                return shutdown;
+            }
+        }
+    }
+    false
+}
+
+/// The tail of a child's own output, kept just long enough to classify a
+/// failure. Bounded so a chatty installer cannot grow it without limit.
+#[derive(Clone, Default)]
+struct OutputCapture {
+    lines: Arc<Mutex<Vec<String>>>,
+}
+
+impl OutputCapture {
+    const LIMIT: usize = 80;
+
+    fn push(&self, line: &str) {
+        if let Ok(mut lines) = self.lines.lock() {
+            if lines.len() >= Self::LIMIT {
+                lines.remove(0);
+            }
+            lines.push(line.to_string());
+        }
+    }
+
+    fn npm_cache_blocked(&self) -> bool {
+        let Ok(lines) = self.lines.lock() else {
+            return false;
+        };
+        lines.iter().any(|line| {
+            line.contains("npm error code EPERM")
+                || (line.contains("EPERM") && line.contains("npm-cache"))
+        })
     }
 }
 
@@ -305,11 +388,12 @@ async fn sync_pack(
     root: &Path,
     script: &Path,
     home: &Path,
+    npm_cache: &Path,
     commands: &mut UnboundedReceiver<Command>,
     events: &Sender<Event>,
     generation: u64,
 ) -> SyncOutcome {
-    let mut command = installer_command(script, home);
+    let mut command = installer_command(script, home, npm_cache);
     command
         .current_dir(root)
         .stdin(Stdio::null())
@@ -331,10 +415,10 @@ async fn sync_pack(
         }
     };
     if let Some(stdout) = child.inner().stdout.take() {
-        forward_lines(stdout, root, events, generation, false);
+        forward_lines(stdout, root, events, generation, false, None);
     }
     if let Some(stderr) = child.inner().stderr.take() {
-        forward_lines(stderr, root, events, generation, true);
+        forward_lines(stderr, root, events, generation, true, None);
     }
     match wait_or_stop(&mut child, commands).await {
         WaitOutcome::Exited(status) => {
@@ -353,12 +437,14 @@ fn launcher_command(
     script: &Path,
     port: Option<u16>,
     home: Option<&Path>,
+    npm_cache: &Path,
 ) -> ProcessCommand {
     #[cfg(windows)]
     {
         let _ = root;
         let mut command = ProcessCommand::new("powershell.exe");
         command
+            .env("npm_config_cache", npm_cache)
             .arg("-NoProfile")
             .arg("-ExecutionPolicy")
             .arg("Bypass")
@@ -376,7 +462,7 @@ fn launcher_command(
     {
         let _ = root;
         let mut command = ProcessCommand::new("sh");
-        command.arg(script);
+        command.env("npm_config_cache", npm_cache).arg(script);
         if let Some(home) = home {
             command.arg("-DshHome").arg(home);
         }
@@ -387,11 +473,12 @@ fn launcher_command(
     }
 }
 
-fn installer_command(script: &Path, home: &Path) -> ProcessCommand {
+fn installer_command(script: &Path, home: &Path, npm_cache: &Path) -> ProcessCommand {
     #[cfg(windows)]
     {
         let mut command = ProcessCommand::new("powershell.exe");
         command
+            .env("npm_config_cache", npm_cache)
             .arg("-NoProfile")
             .arg("-ExecutionPolicy")
             .arg("Bypass")
@@ -409,6 +496,7 @@ fn installer_command(script: &Path, home: &Path) -> ProcessCommand {
     {
         let mut command = ProcessCommand::new("sh");
         command
+            .env("npm_config_cache", npm_cache)
             .arg(script)
             .arg("-DshHome")
             .arg(home)
@@ -540,7 +628,14 @@ fn same_path(left: &Path, right: &Path) -> bool {
     }
 }
 
-fn forward_lines<R>(reader: R, _root: &Path, events: &Sender<Event>, generation: u64, stderr: bool)
+fn forward_lines<R>(
+    reader: R,
+    _root: &Path,
+    events: &Sender<Event>,
+    generation: u64,
+    stderr: bool,
+    capture: Option<OutputCapture>,
+) -> tokio::task::JoinHandle<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -549,6 +644,9 @@ where
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(raw)) = lines.next_line().await {
             let clean = strip_ansi(&raw);
+            if let Some(capture) = &capture {
+                capture.push(&clean);
+            }
             if let Some(address) = ready_address(&clean) {
                 let _ = events.send(Event::Address {
                     generation,
@@ -569,7 +667,7 @@ where
                 break;
             }
         }
-    });
+    })
 }
 
 fn repository_root() -> Option<PathBuf> {
@@ -684,5 +782,19 @@ mod tests {
         let clean = strip_ansi(line);
         assert_eq!(clean, "DSH_HOME: C:\\harness (this folder)");
         assert_eq!(home_from_line(&clean), Some("C:\\harness".to_string()));
+    }
+
+    #[test]
+    fn a_blocked_npm_cache_is_recognised() {
+        let blocked = OutputCapture::default();
+        blocked.push("npm error code EPERM");
+        blocked.push(
+            "npm error path C:\\Users\\x\\AppData\\Local\\npm-cache\\_cacache\\tmp\\a5f09a19",
+        );
+        assert!(blocked.npm_cache_blocked());
+
+        let clean = OutputCapture::default();
+        clean.push("web harness ready at http://127.0.0.1:3080/");
+        assert!(!clean.npm_cache_blocked());
     }
 }

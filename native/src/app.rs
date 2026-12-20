@@ -252,8 +252,15 @@ impl App {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         let dsh_home = paths.data_dir.join("dsh-home");
+        // npx keeps its download cache under npm_config_cache. The user's
+        // shared <LocalAppData>\npm-cache is also written by every other
+        // npm/npx on the machine; a locked or stale entry there failed a
+        // harness start with EPERM. Give the web launcher and the installer a
+        // cache this app owns and can recreate.
+        let npm_cache = paths.cache_dir.join("npm-cache");
+        let npm_cache_error = std::fs::create_dir_all(&npm_cache).err();
         let sdk_worker = Worker::spawn(paths);
-        let web_worker = WebWorker::spawn();
+        let web_worker = WebWorker::spawn(npm_cache);
         let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
         // If the user already selected an SDK runtime, that is the more
         // specific target; otherwise the web harness is the working default.
@@ -273,7 +280,8 @@ impl App {
             web: WebState::default(),
             log_open: false,
             setup_open: false,
-            notice: None,
+            notice: npm_cache_error
+                .map(|error| Notice::warn(format!("could not create the app npm cache: {error}"))),
         }
     }
 
