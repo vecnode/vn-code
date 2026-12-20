@@ -4,24 +4,27 @@
   <img alt="Language: Rust" src="https://img.shields.io/badge/language-Rust-000000?logo=rust&logoColor=white"> <img alt="Language: JavaScript" src="https://img.shields.io/badge/language-JavaScript-f7df1e?logo=javascript&logoColor=black"> <img alt="Runtime: Node.js" src="https://img.shields.io/badge/runtime-Node.js-339933?logo=nodedotjs&logoColor=white"> <img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue"> <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
 </p>
 
-![vncode: the plugin pack, a Node application - the vncode README header](./assets/vncode-banner7.png)
+![vncode: the Rust launcher for the DeepSeek Harness - the vncode README header](./assets/vncode-banner7.png)
 
 
-## Native companion
+## The vn-code app
 
-[`native/`](native/README.md) contains `vn-code`, a pure-safe Rust desktop app built with
-[vn-core](https://github.com/vecnode/vn-core). It starts the pinned DSH **Web harness**
-directly with Node and synchronizes this checkout's profile links and skills itself (no
-PowerShell, batch file or npm wrapper). Logs and Setup are modals; session work stays in
-the browser. The supervisor thread is separate from the egui frame thread, so no launcher
-wait blocks the window.
+`vn-code` is a small Rust desktop launcher for the **DeepSeek Harness**. The app lives in
+[`native/`](native/README.md) and is built with [vn-core](https://github.com/vecnode/vn-core).
+It controls the pinned Web harness directly: **Start** launches the harness with Node,
+**Stop** closes its process tree, and every start links this checkout's plugins and skills
+into the web profile itself (no PowerShell, batch file or npm wrapper). **Log** and
+**Setup** are modals in the same window; session work stays in the browser.
 
 ```sh
 cargo run --manifest-path native/Cargo.toml
 ```
 
+The launcher is deliberately small: it starts, observes and stops the harness. The
+plugin pack below is what the harness loads.
 
-## Plugins
+
+## The plugin pack
 
 Every package's own README is the reference for what it does, why it is built that
 way and what it touches. The exact versions are in

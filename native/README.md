@@ -119,7 +119,8 @@ and `panic` outside tests.
 
 ## Dependencies
 
-- `vn-core`, `vn-platform`, `vn-shell`, `vn-ui` at tag `v0.5.8`.
+- `vn-core`, `vn-platform`, `vn-shell`, `vn-ui` pinned to the modal title-bar commit
+  from [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on top of tag `v0.5.8`.
 - `command-group` 5 with Tokio support, for the process group / Windows Job
   Object that owns DSH.
 - `junction` 2.1 on Windows, for the profile's bundle links without requiring
