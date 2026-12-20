@@ -13,16 +13,17 @@ pack.
 ## Native companion
 
 [`native/`](native/README.md) is a separate, optional Rust desktop app named `vn-code`. It
-is built with [vn-core](https://github.com/vecnode/vn-core) and the fork's
-[dsh-rust-sdk](https://github.com/vecnode/dsh-rust-sdk) lifecycle branch, and it controls
-an **owned headless** `dsh --profile sdk` runtime: start/stop, PID/status/version, live
-stderr, prompts, and forced close. It uses the same brand and shell crates as the other
-`vn-*` apps and keeps its own data folder; it is not installed by the plugin installer
-and not loaded by the web profile. The release zip is the tracked repository tree, so the
-companion's source travels in it; the pack's installer still ignores it. The SDK has a
-dedicated supervisor thread for all async runtime I/O so the egui frame thread never
-blocks. Attaching to an already-running DSH web process is future SDK work, not a native
-app feature yet.
+is built with [vn-core](https://github.com/vecnode/vn-core) and starts the pinned
+**Web harness** directly with Node: profile links and skills are synchronized in Rust,
+the ready loopback URL opens in the browser, and the process tree is stopped on request.
+It uses the same brand and shell crates as the other `vn-*` apps and keeps its own data
+folder for preferences and npm cache; the web harness uses the same `DSH_HOME` ladder as
+`scripts/run-web`, so it reaches the same chats. It is not installed by the plugin
+installer and not loaded by the web profile. The release zip is the tracked repository
+tree, so the companion's source travels in it; the pack's installer still ignores it. A
+dedicated supervisor thread owns all launcher I/O so the egui frame thread never blocks.
+Attaching to an already-running DSH web process is future work, not a native app feature
+yet.
 
 The three planes below are the whole system — what npm ships, what the `web`
 profile boots, and what the page renders:

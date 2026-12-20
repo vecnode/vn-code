@@ -13,9 +13,6 @@ vn-core = { git = "https://github.com/vecnode/vn-core", tag = "v0.5.8", package 
 vn-platform = { git = "https://github.com/vecnode/vn-core", tag = "v0.5.8", package = "vn-platform" }
 vn-shell = { git = "https://github.com/vecnode/vn-core", tag = "v0.5.8", package = "vn-shell" }
 vn-ui = { git = "https://github.com/vecnode/vn-core", tag = "v0.5.8", package = "vn-ui" }
-# Pinned to the session-observation PR head so the native companion builds the
-# same library revision it was reviewed with.
-deepseek-harness-sdk = { git = "https://github.com/vecnode/dsh-rust-sdk", rev = "dc9c26807c1e7fae91474cb0749f2560a50370c6" }
 command-group = { version = "5.0.1", features = ["with-tokio"] }
 serde_json = "1"
 egui = "0.37.0"
@@ -27,7 +24,7 @@ eframe = { version = "0.37.0", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util", "net"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util"] }
 
 # The web profile resolves bundles through its node_modules. The profile uses a
 # junction on Windows and a symlink elsewhere; a junction needs no admin right

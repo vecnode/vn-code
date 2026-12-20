@@ -1,33 +1,30 @@
 # AGENTS.md — the native companion
 
-`native/` is a separate, optional Rust desktop app built with `vn-core` and the
-fork's `dsh-rust-sdk`. It is not a plugin and no installer builds or loads it. The
-release zip is the tracked tree and carries its source, but nothing in the pack launches
-it. The root `AGENTS.md` still owns the plugin pack; this file owns this crate.
+`native/` is a separate, optional Rust desktop app built with `vn-core`. It is
+not a plugin and no installer builds or loads it. The release zip is the tracked
+tree and carries its source, but nothing in the pack launches it. The root
+`AGENTS.md` still owns the plugin pack; this file owns this crate.
 
 ## Rules
 
 - **Safe Rust only.** `unsafe` is forbidden. The crate lints deny `unwrap`,
   `expect`, and `panic` outside tests.
-- **Never run an SDK call or launcher wait on the frame thread.** `worker.rs` owns
-  the SDK runtime and its Tokio runtime; `web_worker.rs` owns the web launcher
-  process tree. The egui thread only sends `Command`s and polls `Event`s.
-  Dropping the window must send `Shutdown` and join both supervisors, so the
-  owned runtime/launcher tree is force-closed before the process exits.
-- **The worker boundary is the contract.** Do not add a direct
-  `DeepSeekHarness`/`HarnessClient` call, an `.await`, or a blocking channel receive
-  to `app.rs`.
-- **Pin the dependencies.** `vn-core` is tag `v0.5.8`; `deepseek-harness-sdk` is
-  pinned by `rev` in `Cargo.toml`. Update the rev and `Cargo.lock` deliberately.
-- **No script launchers.** The web target launches the pinned DSH web command
-  directly with Node (`node <dsh>/lib/bin.js web --no-open [--port]`). It
-  synchronizes the web profile in Rust (`profile.rs`: manifest, bundle links,
-  skills) and opens the browser itself. Do not call `scripts/run-web`,
-  `scripts/setup/install-all`, PowerShell, cmd, npm shims or a shell from the
-  app. The only helper processes allowed are Node running the DSH package itself
-  and Node's npm CLI for the one-time DSH install when no matching package
-  exists. The SDK target still requires a directly executable runtime; npm's
-  `.cmd`/`.ps1` shims are rejected by the SDK.
+- **Never run a launcher wait on the frame thread.** `web_worker.rs` owns the web
+  launcher's process tree and its Tokio runtime. The egui thread only sends
+  `Command`s and polls `Event`s. Dropping the window must send `Shutdown` and join
+  the supervisor, so the owned launcher tree is force-closed before the process
+  exits.
+- **The worker boundary is the contract.** Do not add an `.await`, a blocking
+  channel receive, or a process spawn to `app.rs`.
+- **Pin the dependencies.** `vn-core` is tag `v0.5.8`. Update the pin and
+  `Cargo.lock` deliberately.
+- **No script launchers.** The app launches the pinned DSH web command directly
+  with Node (`node <dsh>/lib/bin.js web --no-open [--port]`). It synchronizes the
+  web profile in Rust (`profile.rs`: manifest, bundle links, skills) and opens
+  the browser itself. Do not call `scripts/run-web`, `scripts/setup/install-all`,
+  PowerShell, cmd, npm shims or a shell from the app. The only helper processes
+  allowed are Node running the DSH package itself and Node's npm CLI for the
+  one-time DSH install when no matching package exists.
 - **Never surface the web launch token.** `web_worker.rs` strips token values
   before emitting log lines and exposes only the loopback origin; the browser
   receives the token-bearing URL directly. Keep the redaction and never write
@@ -48,11 +45,13 @@ it. The root `AGENTS.md` still owns the plugin pack; this file owns this crate.
   executable run from `../.vncode-target` after a double-click; do not remove it.
 - **Keep the plugin pack untouched.** No native code enters `packages/`,
   `scripts/`, the profile loader, or the release zip.
-- **One target at a time, no prompts.** The target switch stays disabled while a
-  runtime is active. Stop is a process-level forced close because there is no
-  per-turn cancel RPC. Do not present it as turn cancellation.
-- **Do not add attach-to-a-running-DSH code here.** That is future SDK work and
-  needs a separate application-API adapter; see `dsh-rust-sdk`'s architecture.
+- **One runtime, no prompts.** The window has only the Web harness target. Stop
+  is a process-level forced close because there is no per-turn cancel RPC. Do not
+  present it as turn cancellation. Session work for the web profile stays in the
+  browser.
+- **No attach-to-a-running-DSH code here.** That is future work and needs a
+  separate application-API adapter; this crate owns one DSH process it launches
+  itself.
 
 ## Build and check
 

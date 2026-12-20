@@ -35,14 +35,10 @@ written to a file - both rules are in [SECURITY.md](SECURITY.md).
 ## Native companion (optional)
 
 [`native/`](native/README.md) contains `vn-code`, a pure-safe Rust desktop app built with
-[vn-core](https://github.com/vecnode/vn-core) and
-[dsh-rust-sdk](https://github.com/vecnode/dsh-rust-sdk). It has two targets: a **Web
-harness** mode that starts the pinned DSH web command directly with Node and
-synchronizes this checkout's profile links and skills itself (no PowerShell, batch file
-or npm wrapper), and an **SDK session** mode that owns a headless `dsh --profile sdk`
-child for non-prompt session control (Resume, New session, working directory, Wait for
-idle) and live observation. Logs and Setup are modals; prompting is disabled. The
-supervisor threads are separate from the egui frame thread, so no SDK call or launcher
+[vn-core](https://github.com/vecnode/vn-core). It starts the pinned DSH **Web harness**
+directly with Node and synchronizes this checkout's profile links and skills itself (no
+PowerShell, batch file or npm wrapper). Logs and Setup are modals; session work stays in
+the browser. The supervisor thread is separate from the egui frame thread, so no launcher
 wait blocks the window.
 
 ```sh
@@ -54,13 +50,11 @@ keeps Cargo's output in `../.vncode-target`, outside that labeled tree, so
 `cargo build --release` produces a normal-permission executable at
 `../.vncode-target/release/vn-code.exe`; run that copy. See [`native/README.md`](native/README.md).
 
-It needs Rust 1.95 or newer. The web target needs the checkout (`.dsh-version.json` and
-`packages/`), Node.js and a browser; it finds a matching `@deepseek-ai/dsh` package or
-installs it once. The SDK target needs a directly executable DSH runtime (a `.exe` on
-Windows; npm's `.cmd`/`.ps1` shim is rejected by the SDK). The app keeps its own data
-folder and harness home for the SDK target, and uses the DSH home ladder for the web
-target. It cannot attach to a DSH web process that is already running yet; skills/plugins
-inventory and session history also wait on upstream protocol APIs.
+It needs Rust 1.95 or newer, the checkout (`.dsh-version.json` and `packages/`), Node.js
+and a browser; it finds a matching `@deepseek-ai/dsh` package or installs it once. The web
+harness resolves `DSH_HOME` with the same ladder as `scripts/run-web`, so it reaches the
+same chats. The app's own data folder holds its window preferences and npm cache. It
+cannot attach to a DSH web process that is already running yet.
 
 ## Plugins
 
