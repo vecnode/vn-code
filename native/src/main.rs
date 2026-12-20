@@ -17,7 +17,7 @@ mod web_worker;
 mod worker;
 
 use app::App;
-use look::BRAND;
+use look::{BRAND, apply_controls};
 use vn_platform::paths::Paths;
 use vn_shell::launch;
 use vn_shell::meta::AppMeta;
@@ -59,6 +59,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |context| {
             launch::install(&context.egui_ctx, &meta, dark);
+            apply_controls(&context.egui_ctx);
             Ok(Box::new(App::new(meta, prefs, paths)))
         }),
     )
