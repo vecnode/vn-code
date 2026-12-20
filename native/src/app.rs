@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use deepseek_harness_sdk::{Notification, ProcessExit, ProcessMonitor, ProcessStatus};
 use egui::{
-    Align, Color32, Frame, Label, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit, Ui,
+    Align, Color32, Frame, Label, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit,
+    TextStyle, Ui,
 };
 use serde_json::Value;
 use vn_core::notice::Notice;
@@ -23,6 +24,7 @@ use vn_shell::prefs::Prefs;
 use vn_ui::icons::Icon;
 use vn_ui::theme::{Palette, palette};
 
+use crate::look;
 use crate::web_worker::{Command as WebCommand, Event as WebEvent, WebWorker};
 use crate::worker::{Command, Event, Worker};
 
@@ -759,6 +761,9 @@ impl App {
     fn frame(&mut self, ui: &mut Ui) {
         self.drain_events();
         self.refresh_status();
+        // The shared theme leaves egui's grey optional-fill on plain buttons;
+        // re-state the palette's surfaces after every chrome theme apply.
+        look::apply_controls(ui.ctx());
 
         let palette = palette(ui.ctx());
         let (status_text, status_color) = self.current_status(&palette);
@@ -797,6 +802,9 @@ impl App {
         for action in output.actions {
             self.handle(action);
         }
+        // The chrome applies the shared theme at the top of its frame; restore
+        // the button fills before the modals and the next frame draw.
+        look::apply_controls(ui.ctx());
 
         self.show_log_modal(ui.ctx());
         self.show_setup_modal(ui.ctx());
@@ -835,18 +843,30 @@ impl App {
                 Target::WebHarness => &mut self.web.logs,
                 Target::SdkSession => &mut self.sdk.logs,
             };
+            // One immutable buffer for the whole log: a read-only TextEdit
+            // selects like a terminal (drag or Ctrl+A, then Ctrl+C), and its
+            // lines follow the font's row height instead of `item_spacing.y`.
+            let lines = logs.len();
+            let body = logs.join("\n");
             egui::Window::new(title)
                 .open(&mut open)
-                .default_width(760.0)
-                .default_height(440.0)
+                .title_frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
+                .default_width(820.0)
+                .default_height(460.0)
                 .resizable(true)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!body.is_empty(), egui::Button::new("Copy all"))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(body.clone());
+                        }
                         if ui.button("Clear").clicked() {
                             logs.clear();
                         }
                         ui.label(
-                            RichText::new(format!("{} lines", logs.len()))
+                            RichText::new(format!("{lines} lines"))
                                 .small()
                                 .color(palette.text_3),
                         );
@@ -866,15 +886,22 @@ impl App {
                                 ui.label(
                                     RichText::new("No runtime output yet.").color(palette.text_3),
                                 );
+                                return;
                             }
-                            for line in logs.iter() {
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(line).monospace().color(palette.text_2),
+                            let mut text = body.as_str();
+                            ui.add(
+                                TextEdit::multiline(&mut text)
+                                    .font(TextStyle::Monospace)
+                                    .text_color(palette.text_2)
+                                    .frame(
+                                        Frame::NONE
+                                            .fill(palette.surface_2)
+                                            .inner_margin(Margin::symmetric(8, 6)),
                                     )
-                                    .wrap(),
-                                );
-                            }
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(lines)
+                                    .interactive(true),
+                            );
                         });
                 });
         }
@@ -896,6 +923,7 @@ impl App {
             let web = &mut self.web;
             egui::Window::new(title)
                 .open(&mut open)
+                .title_frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
                 .default_width(560.0)
                 .resizable(true)
                 .show(ctx, |ui| {
@@ -1047,6 +1075,9 @@ struct PageState<'a> {
 
 impl PageState<'_> {
     fn show(&mut self, ui: &mut Ui, _pane: Pane) -> Vec<Action> {
+        // Runs after the chrome has applied the shared theme in this frame, so
+        // the page's own buttons never paint the default grey for a frame.
+        look::apply_controls(ui.ctx());
         self.runtime(ui)
     }
 

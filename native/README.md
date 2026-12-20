@@ -22,6 +22,14 @@ is a separate consumer for people who want a native control surface.
   version, pack home, npx handling and Chrome handoff; the app does not
   reimplement them. The address is shown without its launch token, and the token
   is redacted from the in-app log.
+- **Profile sync:** before the harness starts, the app checks the selected web
+  profile from the same home `run-web` will use. If any bundle this checkout
+  ships is missing from the profile or resolves somewhere other than this
+  checkout's `packages/`, it runs the repository's own
+  `scripts/setup/install-all` installer first (`-Force`, streaming output into
+  the log). A live link into this checkout is what makes code edits, bundled
+  skills and plugin rows load on the next boot; a stale link to a moved or
+  deleted checkout used to load none of them.
 - **SDK session:** Start/Stop owns a headless `dsh --profile sdk` child. Resume a
   session id, create a new session, read or set its working directory, and wait
   for its tree to become idle. Prompting is deliberately disabled.
@@ -29,8 +37,10 @@ is a separate consumer for people who want a native control surface.
   tool-call and active-subagent counts, the latest method, and an Activity list.
   Resumed history is not replayed by the current protocol.
 - **Logs and Setup:** both are modals opened from the page header. The Log
-  button is per target and the log is bounded; Setup holds the SDK runtime path
-  or shows the web launcher's read-only facts.
+  button is per target and the log is bounded; the log is a read-only
+  terminal-style text surface (drag or Ctrl+A to select, Ctrl+C to copy) with a
+  Copy all button. Setup holds the SDK runtime path or shows the web launcher's
+  read-only facts.
 - **Lifecycle:** the SDK runtime uses the SDK's process ownership; the web
   launcher uses a killable process group / Windows Job Object. Dropping the
   window sends `Shutdown` and joins both supervisors.
@@ -120,6 +130,7 @@ warnings`, and `cargo test` are the local gates.
 - No per-turn cancellation; Stop is a process-level forced close.
 - No skills/plugins inventory yet: the current SDK stdio protocol has no list
   RPC. The web host has its own inventory APIs, but this app is not attached to
-  the web host.
+  the web host. It does sync the web profile's bundle links so the harness it
+  starts loads this checkout's code, skills and rows.
 - The native app's own CI job does not exist yet; the Node pack's CI proves the
   plugin side. Run the Cargo gates above before pushing a native change.

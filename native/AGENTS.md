@@ -20,10 +20,14 @@ it. The root `AGENTS.md` still owns the plugin pack; this file owns this crate.
 - **Pin the dependencies.** `vn-core` is tag `v0.5.8`; `deepseek-harness-sdk` is
   pinned by `rev` in `Cargo.toml`. Update the rev and `Cargo.lock` deliberately.
 - **No ad-hoc shell wrappers.** The SDK target must use a directly executable
-  runtime; npm `.cmd`/`.ps1` shims are rejected by the SDK. The one controlled
-  exception is the web target: it calls the repository's existing
-  `scripts/run-web` worker so the pinned version, pack home, npx/Node handling and
-  Chrome handoff have one source of truth. Do not call npx, Node, PowerShell or a
+  runtime; npm `.cmd`/`.ps1` shims are rejected by the SDK. There are two
+  controlled exceptions, both on the web target: it calls the repository's
+  existing `scripts/run-web` worker so the pinned version, pack home, npx/Node
+  handling and Chrome handoff have one source of truth, and it calls the
+  repository's own `scripts/setup/install-all` installer when the selected web
+  profile does not load this checkout's bundles. That second call is what makes
+  code edits, skills and plugin rows load after a checkout move; it uses the
+  same harness home `run-web` will use. Do not call npx, Node, PowerShell or a
   shell directly anywhere else in the app.
 - **Never surface the web launch token.** `web_worker.rs` strips token values
   before emitting log lines and exposes only the loopback origin. Keep the

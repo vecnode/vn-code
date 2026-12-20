@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
-use command_group::AsyncCommandGroup;
+use command_group::{AsyncCommandGroup, AsyncGroupChild};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as ProcessCommand;
@@ -23,6 +23,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LAUNCHER: &str = "run-web.ps1";
 #[cfg(not(windows))]
 const LAUNCHER: &str = "run-web.sh";
+#[cfg(windows)]
+const INSTALLER: &str = "install-all.ps1";
+#[cfg(not(windows))]
+const INSTALLER: &str = "install-all.sh";
 
 /// A command from the window to the web-harness thread.
 pub(crate) enum Command {
@@ -153,19 +157,70 @@ async fn run_one(
         return false;
     };
     let version = read_pinned_dsh(&root).unwrap_or_else(|| "unknown".to_string());
+    let home = resolve_home(&root);
+
+    // The web profile the harness will read is the one run-web selects. A
+    // profile whose bundles are missing or still linked to another checkout
+    // loads neither this repository's edits nor its rows, and dsh silently
+    // skips each one. Sync those links through the repository's own installer
+    // first, then launch run-web against the same home so both agree.
+    if let Some(home) = &home
+        && profile_needs_sync(&root, home)
+    {
+        let installer = root.join("scripts").join("setup").join(INSTALLER);
+        if installer.is_file() {
+            let _ = events.send(Event::Output {
+                generation,
+                line:
+                    "vn-code: syncing this checkout's bundles into the web profile before starting"
+                        .to_string(),
+                stderr: false,
+            });
+            match sync_pack(&root, &installer, home, commands, events, generation).await {
+                SyncOutcome::Done(true) => {
+                    let _ = events.send(Event::Output {
+                        generation,
+                        line: "vn-code: web profile now loads this checkout's bundles".to_string(),
+                        stderr: false,
+                    });
+                }
+                SyncOutcome::Done(false) => {
+                    let _ = events.send(Event::Output {
+                        generation,
+                        line: "vn-code: pack sync did not finish cleanly; starting the harness with the profile as it is".to_string(),
+                        stderr: true,
+                    });
+                }
+                SyncOutcome::Stopped { shutdown } => return shutdown,
+            }
+        }
+    }
+
     let script = root.join("scripts").join(LAUNCHER);
 
-    let mut command = launcher_command(&root, &script, port);
+    let mut command = launcher_command(&root, &script, port, home.as_deref());
     command
         .current_dir(&root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
+        .stderr(Stdio::piped());
 
-    let mut child = match command.group_spawn() {
+    // The creation flags belong to command-group's builder, not to the
+    // `Command`. Its `spawn` calls `creation_flags(self.creation_flags |
+    // CREATE_SUSPENDED)`, which OVERWRITES anything set on the Command before
+    // `group_spawn()`. Setting CREATE_NO_WINDOW there was therefore lost: this
+    // GUI-subsystem app (windows_subsystem = "windows") spawned the console
+    // PowerShell without the flag, so Windows gave the launcher a brand-new,
+    // visible, EMPTY console window while all its output went to the app's
+    // piped log. Closing that window killed the launcher (and npx with it).
+    // Keep the flag on the builder, and keep kill-on-drop there too so the job
+    // object terminates the whole launcher tree if the child is dropped.
+    let mut group = command.group();
+    #[cfg(windows)]
+    group.creation_flags(CREATE_NO_WINDOW);
+    group.kill_on_drop(true);
+
+    let mut child = match group.spawn() {
         Ok(child) => child,
         Err(error) => {
             let _ = events.send(Event::Error {
@@ -191,42 +246,114 @@ async fn run_one(
         forward_lines(stderr, &root, events, generation, true);
     }
 
-    let (exit, stop, shutdown) = {
-        let wait = child.wait();
-        tokio::pin!(wait);
-        loop {
-            tokio::select! {
-                status = &mut wait => {
-                    break (status.ok(), false, false);
-                }
-                command = commands.recv() => {
-                    match command {
-                        Some(Command::Stop) => break (None, true, false),
-                        Some(Command::Shutdown) | None => break (None, true, true),
-                        Some(Command::Start { .. }) => {
-                            // The window disables Start while the harness is
-                            // live; a queued duplicate is ignored.
-                        }
-                    }
-                }
+    match wait_or_stop(&mut child, commands).await {
+        WaitOutcome::Exited(status) => {
+            if let Some(status) = status {
+                let _ = events.send(Event::Exited {
+                    generation,
+                    success: status.success(),
+                    code: status.code(),
+                });
             }
+            false
         }
-    };
-
-    if stop {
-        let _ = child.kill().await;
-        let _ = events.send(Event::Stopped { generation });
-    } else if let Some(status) = exit {
-        let _ = events.send(Event::Exited {
-            generation,
-            success: status.success(),
-            code: status.code(),
-        });
+        WaitOutcome::Stopped { shutdown } => {
+            let _ = child.kill().await;
+            let _ = events.send(Event::Stopped { generation });
+            shutdown
+        }
     }
-    shutdown
 }
 
-fn launcher_command(root: &Path, script: &Path, port: Option<u16>) -> ProcessCommand {
+enum WaitOutcome {
+    Exited(Option<std::process::ExitStatus>),
+    Stopped { shutdown: bool },
+}
+
+enum SyncOutcome {
+    Done(bool),
+    Stopped { shutdown: bool },
+}
+
+/// Wait for a supervised child while still honouring Stop and Shutdown.
+async fn wait_or_stop(
+    child: &mut AsyncGroupChild,
+    commands: &mut UnboundedReceiver<Command>,
+) -> WaitOutcome {
+    let wait = child.wait();
+    tokio::pin!(wait);
+    loop {
+        tokio::select! {
+            status = &mut wait => return WaitOutcome::Exited(status.ok()),
+            command = commands.recv() => match command {
+                Some(Command::Stop) => return WaitOutcome::Stopped { shutdown: false },
+                Some(Command::Shutdown) | None => {
+                    return WaitOutcome::Stopped { shutdown: true };
+                }
+                Some(Command::Start { .. }) => {
+                    // The window disables Start while a child is live; a
+                    // queued duplicate is ignored.
+                }
+            },
+        }
+    }
+}
+
+/// Run the repository's installer to link this checkout's bundles into the
+/// web profile. Its output reaches the app log; Stop kills the whole tree.
+async fn sync_pack(
+    root: &Path,
+    script: &Path,
+    home: &Path,
+    commands: &mut UnboundedReceiver<Command>,
+    events: &Sender<Event>,
+    generation: u64,
+) -> SyncOutcome {
+    let mut command = installer_command(script, home);
+    command
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut group = command.group();
+    #[cfg(windows)]
+    group.creation_flags(CREATE_NO_WINDOW);
+    group.kill_on_drop(true);
+    let mut child = match group.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = events.send(Event::Output {
+                generation,
+                line: format!("vn-code: could not start the pack installer: {error}"),
+                stderr: true,
+            });
+            return SyncOutcome::Done(false);
+        }
+    };
+    if let Some(stdout) = child.inner().stdout.take() {
+        forward_lines(stdout, root, events, generation, false);
+    }
+    if let Some(stderr) = child.inner().stderr.take() {
+        forward_lines(stderr, root, events, generation, true);
+    }
+    match wait_or_stop(&mut child, commands).await {
+        WaitOutcome::Exited(status) => {
+            SyncOutcome::Done(status.is_some_and(|status| status.success()))
+        }
+        WaitOutcome::Stopped { shutdown } => {
+            let _ = child.kill().await;
+            let _ = events.send(Event::Stopped { generation });
+            SyncOutcome::Stopped { shutdown }
+        }
+    }
+}
+
+fn launcher_command(
+    root: &Path,
+    script: &Path,
+    port: Option<u16>,
+    home: Option<&Path>,
+) -> ProcessCommand {
     #[cfg(windows)]
     {
         let _ = root;
@@ -237,6 +364,9 @@ fn launcher_command(root: &Path, script: &Path, port: Option<u16>) -> ProcessCom
             .arg("Bypass")
             .arg("-File")
             .arg(script);
+        if let Some(home) = home {
+            command.arg("-DshHome").arg(home);
+        }
         if let Some(port) = port {
             command.arg("-Port").arg(port.to_string());
         }
@@ -247,10 +377,166 @@ fn launcher_command(root: &Path, script: &Path, port: Option<u16>) -> ProcessCom
         let _ = root;
         let mut command = ProcessCommand::new("sh");
         command.arg(script);
+        if let Some(home) = home {
+            command.arg("-DshHome").arg(home);
+        }
         if let Some(port) = port {
             command.arg("-Port").arg(port.to_string());
         }
         command
+    }
+}
+
+fn installer_command(script: &Path, home: &Path) -> ProcessCommand {
+    #[cfg(windows)]
+    {
+        let mut command = ProcessCommand::new("powershell.exe");
+        command
+            .arg("-NoProfile")
+            .arg("-ExecutionPolicy")
+            .arg("Bypass")
+            .arg("-File")
+            .arg(script)
+            .arg("-DshHome")
+            .arg(home)
+            .arg("-ProfileName")
+            .arg("web")
+            .arg("-Force")
+            .arg("-NoPause");
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = ProcessCommand::new("sh");
+        command
+            .arg(script)
+            .arg("-DshHome")
+            .arg(home)
+            .arg("-ProfileName")
+            .arg("web")
+            .arg("-Force")
+            .arg("-NoPause");
+        command
+    }
+}
+
+/// The harness home `run-web` will select, following the same ladder: an
+/// inherited DSH_HOME, then the portable `<repo>/.vncode/home`, then `~/.dsh`.
+/// `None` leaves the choice to run-web's own platform fallback.
+fn resolve_home(root: &Path) -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("DSH_HOME")
+        && !home.to_string_lossy().trim().is_empty()
+    {
+        return Some(PathBuf::from(home));
+    }
+    let portable = root.join(".vncode");
+    if portable.join("PORTABLE").exists() || portable.join("home").exists() {
+        return Some(portable.join("home"));
+    }
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .map(|home| home.join(".dsh"))
+}
+
+struct RepoPackage {
+    name: String,
+    dir: PathBuf,
+}
+
+fn repo_packages(root: &Path) -> Vec<RepoPackage> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root.join("packages")) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Ok(text) = std::fs::read_to_string(dir.join("package.json")) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if value.get("dsh").and_then(|dsh| dsh.get("bundle")).is_none() {
+            continue;
+        }
+        let Some(name) = value.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        found.push(RepoPackage {
+            name: name.to_string(),
+            dir,
+        });
+    }
+    found.sort_by(|left, right| left.name.cmp(&right.name));
+    found
+}
+
+/// True when the web profile either does not list this checkout's bundles or
+/// resolves them somewhere other than this checkout's `packages/` directory.
+/// A live link into this checkout is what makes a code edit apply on restart;
+/// a link to a different tree (or a dangling one) loads stale code or nothing.
+fn profile_needs_sync(root: &Path, home: &Path) -> bool {
+    let packages = repo_packages(root);
+    if packages.is_empty() {
+        return false;
+    }
+    let profile_dir = home.join("profiles").join("web");
+    let Ok(manifest) = std::fs::read_to_string(profile_dir.join("package.json")) else {
+        return true;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&manifest) else {
+        return true;
+    };
+    let bundles: Vec<&str> = value
+        .pointer("/dsh/profile/bundles")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    for package in &packages {
+        if !bundles.contains(&package.name.as_str()) {
+            return true;
+        }
+        let installed = node_modules_path(&profile_dir, &package.name);
+        if !installed.exists() {
+            return true;
+        }
+        let (Ok(installed), Ok(expected)) = (
+            std::fs::canonicalize(&installed),
+            std::fs::canonicalize(&package.dir),
+        ) else {
+            return true;
+        };
+        if !same_path(&installed, &expected) {
+            return true;
+        }
+    }
+    false
+}
+
+fn node_modules_path(profile_dir: &Path, name: &str) -> PathBuf {
+    let mut path = profile_dir.join("node_modules");
+    for part in name.split('/') {
+        path.push(part);
+    }
+    path
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        left.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
     }
 }
 
