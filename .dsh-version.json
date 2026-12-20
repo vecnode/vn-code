@@ -425,13 +425,47 @@
       "role": "Slides from the chat: four `deck_*` tools over the user's own DeckCraft CLI (storytold/deckcraft, MIT OR Apache-2.0, alpha) - `deck_status` (the CLI, its version, DeckCraft's settings folder), `deck_commands` (the dotted command ids THIS build offers, by prefix), `deck_run` (one `id=<JSON>` batch saved as a `.deckcraft` in the workspace) and `deck_export` (`deckcraft-cli render` to PNG images the conversation can look at). DeckCraft's own contract is the API: every button is a command with a stable id, so nothing is hardcoded. Host-only: one row, no route, no browser half, zero npm dependencies, no engine bundled. See packages/dsh-deckcraft/README.md.",
       "uses": [
         "@deepseek-ai/dsh-tools (the registry the four tools are registered into)",
-        "the DeckCraft CLI on PATH (`deckcraft-cli`) or `DSH_DECKCRAFT_CLI`; the row never installs"
+        "the DeckCraft CLI through `DSH_DECKCRAFT_CLI`, PATH, or the normal DeckCraft install folder; the row never installs"
       ],
       "requires": [
         "DeckCraft installed by the user (github.com/storytold/deckcraft releases) - `deck_status` names the source and stops when it is missing"
       ],
       "vendors": [
         "NOTHING is vendored, downloaded or installed: DeckCraft is the user's app, and this package ships the argv builder, the command-list parser and the output scope"
+      ]
+    },
+    "dsh-gridcraft": {
+      "version": "0.1.0-alpha.1",
+      "rows": [
+        "gridcraft"
+      ],
+      "role": "Spreadsheets from the chat: five `grid_*` tools over the user's own GridCraft CLI (ArtCraft, storytold/gridcraft) - `grid_status` (the CLI, version, settings folder), `grid_commands` (this build's command ids, labels and JSON parameters), `grid_run` (one `id=<JSON>` batch creating or editing an `.xlsx` in the workspace, with built-in budget/sales/grades samples), `grid_export` (csv / tsv / json / html / pdf / xlsx), and `grid_read` (info JSON, cells, formulas, CSV). GridCraft's own contract is the API, so nothing is hardcoded. Host-only: no route, no browser half, no tab, zero npm dependencies, no engine bundled. See packages/dsh-gridcraft/README.md.",
+      "uses": [
+        "@deepseek-ai/dsh-tools (the registry the five tools are registered into)",
+        "the GridCraft CLI found through `DSH_GRIDCRAFT_CLI`, PATH, or the normal GridCraft install folder; the row never installs"
+      ],
+      "requires": [
+        "GridCraft installed by the user (getartcraft.com/apps/gridcraft) - `grid_status` names the source and stops when it is missing"
+      ],
+      "vendors": [
+        "NOTHING is vendored, downloaded or installed: GridCraft is the user's app, and this package ships the argv builder, the JSON catalog parser and the path scope"
+      ]
+    },
+    "dsh-wordcraft": {
+      "version": "0.1.0-alpha.1",
+      "rows": [
+        "wordcraft"
+      ],
+      "role": "Word documents from the chat: five `word_*` tools over the user's own WordCraft CLI (ArtCraft, storytold/wordcraft) - `word_status` (the CLI, version, settings folder), `word_commands` (this build's command ids, labels and JSON parameters), `word_run` (one `id=<JSON>` batch creating or editing a `.docx` in the workspace), `word_export` (PDF / HTML / Markdown / text / RTF / PNG), and `word_read` (text / info / inspect). WordCraft's own contract is the API, so nothing is hardcoded. Host-only: no route, no browser half, no tab, zero npm dependencies, no engine bundled. See packages/dsh-wordcraft/README.md.",
+      "uses": [
+        "@deepseek-ai/dsh-tools (the registry the five tools are registered into)",
+        "the WordCraft CLI found through `DSH_WORDCRAFT_CLI`, PATH, or the normal WordCraft install folder; the row never installs"
+      ],
+      "requires": [
+        "WordCraft installed by the user (getartcraft.com/apps/wordcraft) - `word_status` names the source and stops when it is missing"
+      ],
+      "vendors": [
+        "NOTHING is vendored, downloaded or installed: WordCraft is the user's app, and this package ships the argv builder, the JSON catalog parser and the path scope"
       ]
     },
     "dsh-hyperframes": {

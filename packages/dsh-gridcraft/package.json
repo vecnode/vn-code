@@ -1,0 +1,29 @@
+{
+  "name": "dsh-gridcraft",
+  "version": "0.1.0-alpha.1",
+  "description": "Spreadsheets from the chat: five grid_* tools over the user's own GridCraft CLI (storytold/gridcraft, ArtCraft) — grid_status, grid_commands, grid_run (create or edit a workbook with GridCraft commands and save .xlsx), grid_export (csv / json / html / pdf / xlsx) and grid_read (info / cells / formulas). Host-only, argv-only, paths scoped to the session workspace, zero npm dependencies, no engine bundled, no network egress of its own.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills",
+    "checks",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "check": "node checks/check-gridcraft.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "AGPL-3.0-only"
+}

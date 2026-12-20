@@ -59,9 +59,6 @@ window.__ModuleLoader__.load({
     /** The tab kind this package owns. */
     const KIND = 'pdf'
     /** The workspace PDF index: its own page type, address and seats. */
-    const INDEX_ID = 'dsh-pdf-index'
-    const INDEX_KIND = 'pdfs'
-    const INDEX_ADDRESS = 'sidebar://' + INDEX_KIND
     /** The address shape a page-address tab is opened with. */
     const PAGE_PREFIX = 'sidebar://'
     /** Version marker shown in the toolbar, so a loaded bundle is easy to verify. */
@@ -71,7 +68,6 @@ window.__ModuleLoader__.load({
     const FILE_ROUTE = API_ROOT + '/file'
     const STATE_ROUTE = API_ROOT + '/state'
     const SCAN_ROUTE = API_ROOT + '/scan'
-    const LIST_ROUTE = API_ROOT + '/list'
     const VENDOR_ENGINE = API_ROOT + '/vendor/pdf.min.mjs'
     const VENDOR_WORKER = API_ROOT + '/vendor/pdf.worker.min.mjs'
     const VENDOR_CMAPS = API_ROOT + '/vendor/cmaps.json'
@@ -154,18 +150,6 @@ window.__ModuleLoader__.load({
 .dpf-outlineRow:disabled{opacity:.6;cursor:default}
 .dpf-outlineTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dpf-outlinePage{flex:none;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#999);font-variant-numeric:tabular-nums}
-/* The workspace PDF index (its own page tab type). */
-.dpf-index{height:100%;min-height:0;flex:auto;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;color:var(--dsw-alias-label-primary,#1f1f1f);font-size:13px}
-.dpf-indexCount{font-size:12px;color:var(--dsw-alias-label-secondary,#666)}
-.dpf-indexNote{flex:none;padding:6px 12px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#999);border-bottom:.5px solid var(--dsw-alias-border-l3,rgba(127,127,127,.14))}
-.dpf-indexBody{flex:1;min-height:0;overflow:auto;padding:6px 6px 18px 6px}
-.dpf-indexRow{width:100%;min-width:0;display:flex;align-items:center;gap:8px;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.dpf-indexRow:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
-.dpf-indexName{flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;overflow:hidden}
-.dpf-indexBase{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,'Cascadia Code',Consolas,monospace;font-size:12px}
-.dpf-indexDir{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary,#999);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
-.dpf-indexMeta{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary,#999);white-space:nowrap;font-variant-numeric:tabular-nums}
-.dpf-indexPages{min-width:58px;text-align:right}
 .dpf-scroll[data-panning="true"]{cursor:grabbing}
 .dpf-pages{display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px 14px 40px 14px;min-width:min-content}
 /* The page box carries the pdf.js text-layer scale variables: pdf.js reads
@@ -1897,177 +1881,7 @@ function tabInfoNow(props) {
     }
 
     // ---------------------------------------------------------------------
-    // The workspace PDF index
-    // ---------------------------------------------------------------------
-    /** Human bytes, for the index rows. */
-    function humanBytes(bytes) {
-      if (!Number.isFinite(bytes)) return ''
-      if (bytes < 1024) return bytes + ' B'
-      if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KiB'
-      return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-    }
-
-    /** A short date, or nothing when the mtime is unusable. */
-    function shortDate(ms) {
-      if (!Number.isFinite(ms)) return ''
-      try {
-        return new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-      } catch (err) {
-        return ''
-      }
-    }
-
-    /**
-     * The index page: every PDF in this conversation's workspace.
-     *
-     * It reads the list from this plugin's own route (bounded depth, file count
-     * and page counting - see `listWorkspacePdfs`), and a row opens the document
-     * through the ordinary `openResource` action, so whatever claims a PDF
-     * address claims it: this package's reader.
-     *
-     * Requests are guarded by a `useRef` token rather than an effect cleanup, the
-     * pack's rule for a panel that can be reloaded mid-flight: an answer is
-     * applied only while it is still the newest one.
-     */
-    function PdfIndexBody(props) {
-      const sessionId = props.sessionId ?? ''
-      const [state, setState] = useState({ phase: 'loading', files: [], error: '', truncated: false, counted: 0 })
-      const [note, setNote] = useState('')
-      const token = useRef(0)
-
-      const load = useCallback(
-        async (withPages) => {
-          const mine = token.current + 1
-          token.current = mine
-          setNote('')
-          setState((current) => ({ ...current, phase: current.files.length > 0 ? 'ready' : 'loading', error: '' }))
-          let response
-          try {
-            response = await fetch(LIST_ROUTE + '?session=' + encodeURIComponent(sessionId) + (withPages ? '&pages=1' : ''), { credentials: 'same-origin' })
-          } catch (err) {
-            if (token.current === mine) setState({ phase: 'error', files: [], error: 'The workspace could not be read: ' + (err && err.message ? err.message : String(err)), truncated: false, counted: 0 })
-            return
-          }
-          const answer = await response.json().catch(() => null)
-          if (token.current !== mine) return
-          if (!answer || answer.ok !== true) {
-            const message = answer && answer.error && answer.error.message ? answer.error.message : 'The list could not be read (HTTP ' + response.status + ').'
-            setState({ phase: 'error', files: [], error: message, truncated: false, counted: 0 })
-            return
-          }
-          setState({ phase: 'ready', files: answer.files ?? [], error: '', truncated: answer.truncated === true, counted: answer.counted ?? 0 })
-          if (withPages) {
-            const counted = (answer.files ?? []).filter((file) => Number.isFinite(file.pages)).length
-            setNote(counted === 0 ? 'No page counts were available (a PDF may be locked or damaged).' : 'Page counts read for ' + counted + ' document(s).')
-          }
-        },
-        [sessionId],
-      )
-
-      useEffect(() => {
-        load(false)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [load])
-
-      const open = useCallback(
-        (address) => {
-          const controller = sidebarRightNow()
-          if (!controller) {
-            setNote('The right bar is not mounted.')
-            return
-          }
-          try {
-            controller.openResource(address)
-          } catch (err) {
-            setNote(err && err.message ? err.message : 'could not open that PDF')
-          }
-        },
-        [],
-      )
-
-      const files = state.files
-      return h(
-        'div',
-        { className: 'dpf-index', 'data-pdf-index': INDEX_ADDRESS },
-        h(
-          'div',
-          { className: 'dpf-tools' },
-          h('span', { className: 'dpf-indexCount', 'data-pdf-index-count': String(files.length) }, files.length === 1 ? '1 PDF' : files.length + ' PDFs'),
-          h('span', { className: 'dpf-spacer' }),
-          h(ToolButton, { icon: 'reload', title: 'Read the workspace again', onClick: () => load(false), action: 'index-reload' }, 'Refresh'),
-          h(
-            ToolButton,
-            {
-              action: 'index-count',
-              title: 'Open each PDF to report its page count (at most 12, and cached afterwards)',
-              onClick: () => load(true),
-              disabled: state.phase === 'loading',
-            },
-            'Count pages',
-          ),
-          h('span', { className: 'dpf-ver' }, PLUGIN_VERSION),
-        ),
-        note !== '' ? h('div', { className: 'dpf-indexNote' }, note) : null,
-        state.phase === 'error'
-          ? h(
-              'div',
-              { className: 'dpf-state', 'data-pdf-index-state': 'error' },
-              h(PdfGlyph, { size: 26 }),
-              h('div', { className: 'dpf-stateTitle' }, 'The workspace could not be read'),
-              h('div', { className: 'dpf-stateErr' }, state.error),
-            )
-          : state.phase === 'loading'
-            ? h('div', { className: 'dpf-state', 'data-pdf-index-state': 'loading' }, h('div', { className: 'dpf-stateTitle' }, 'Reading the workspace\u2026'))
-            : files.length === 0
-              ? h(
-                  'div',
-                  { className: 'dpf-state', 'data-pdf-index-state': 'empty' },
-                  h(PdfGlyph, { size: 26 }),
-                  h('div', { className: 'dpf-stateTitle' }, 'No PDFs in this workspace'),
-                  h('div', { className: 'dpf-note' }, 'Drop one into the conversation folder (or attach it to the chat and open it by its absolute path) and it will appear here.'),
-                )
-              : h(
-                  'div',
-                  { className: 'dpf-indexBody' },
-                  ...files.map((file) =>
-                    h(
-                      'button',
-                      {
-                        key: file.path,
-                        type: 'button',
-                        className: 'dpf-indexRow',
-                        'data-pdf-index-row': file.path,
-                        title: file.path,
-                        onClick: () => open(file.address),
-                      },
-                      h(PdfGlyph, { size: 15 }),
-                      h(
-                        'span',
-                        { className: 'dpf-indexName' },
-                        h('span', { className: 'dpf-indexBase' }, file.name),
-                        file.path.includes('/') ? h('span', { className: 'dpf-indexDir' }, file.path.slice(0, file.path.lastIndexOf('/')) + '/') : null,
-                      ),
-                      h('span', { className: 'dpf-indexMeta' }, humanBytes(file.bytes)),
-                      h(
-                        'span',
-                        { className: 'dpf-indexMeta dpf-indexPages' },
-                        file.tooLarge ? 'too large' : Number.isFinite(file.pages) ? String(file.pages) + ' pages' : '\u2014',
-                      ),
-                      h('span', { className: 'dpf-indexMeta' }, shortDate(file.mtimeMs)),
-                    ),
-                  ),
-                  state.truncated
-                    ? h('div', { className: 'dpf-indexNote' }, 'The list stops at ' + files.length + ' documents; this workspace has more. Open the Files tab to see everything.')
-                    : null,
-                ),
-      )
-    }
-
-    /** The chip of the index tab. */
-    function PdfIndexTitle() {
-      return h('span', { className: 'dpf-title' }, 'PDFs')
-    }
-
+    // The tab type
     // ---------------------------------------------------------------------
     // The tab type
     // ---------------------------------------------------------------------
@@ -2085,27 +1899,6 @@ function tabInfoNow(props) {
         priority: 'extension',
         canOpen: (address) => isPdfAddress(address),
         title: (address) => baseNameOf(address),
-      }
-    }
-
-    /**
-     * The index type: a PAGE type (`sidebar://pdfs`, no `patterns`), exactly like
-     * History and Diagrams, so it never competes for a file address.
-     */
-    function pdfIndexDefinition() {
-      return {
-        id: INDEX_ID,
-        kind: INDEX_KIND,
-        priority: 'builtin',
-        title: () => 'PDFs',
-        guide: [
-          {
-            order: 50,
-            title: () => 'PDFs',
-            description: () => 'Every PDF in this workspace',
-            icon: PdfGlyph,
-          },
-        ],
       }
     }
 
@@ -2165,7 +1958,6 @@ function tabInfoNow(props) {
     }
 
     const SafePdfBody = guardedPdfView('reader', PdfBody)
-    const SafePdfIndexBody = guardedPdfView('index', PdfIndexBody)
     const SafePdfToolCard = guardedPdfView('tool card', ToolCard)
 
     // ---------------------------------------------------------------------
@@ -2182,7 +1974,6 @@ function tabInfoNow(props) {
       pluginCtx = ctx
       try {
         ctx.effect(() => ctx.sidebarRightTabs.register(pdfDefinition()), 'dsh-pdf: pdf tab type')
-        ctx.effect(() => ctx.sidebarRightTabs.register(pdfIndexDefinition()), 'dsh-pdf: pdf index tab type')
         ctx.effect(
           () =>
             ctx.slots.inject(TAB_SLOT, () =>
@@ -2194,18 +1985,6 @@ function tabInfoNow(props) {
           () =>
             ctx.slots.inject(TITLE_SLOT, () => ctx.slots.register({ name: TITLE_SLOT, key: TYPE_ID }, PdfTitle)),
           'dsh-pdf: pdf tab title',
-        )
-        ctx.effect(
-          () =>
-            ctx.slots.inject(TAB_SLOT, () =>
-              ctx.slots.register({ name: TAB_SLOT, key: INDEX_ID, inject: () => ({}) }, SafePdfIndexBody),
-            ),
-          'dsh-pdf: index tab body',
-        )
-        ctx.effect(
-          () =>
-            ctx.slots.inject(TITLE_SLOT, () => ctx.slots.register({ name: TITLE_SLOT, key: INDEX_ID }, PdfIndexTitle)),
-          'dsh-pdf: index tab title',
         )
         for (const toolName of TOOL_NAMES) {
           ctx.effect(

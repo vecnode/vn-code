@@ -1,8 +1,9 @@
 # dsh-p5js (alpha.1)
 
 **p5.js prototyping as its own plugin: five `p5js_*` tools that write a real,
-runnable sketch folder, a committed example library, and a live p5.js preview
-tab.** openFrameworks is a separate plugin (`dsh-openframeworks`) with its own
+runnable sketch folder, a committed example library, and the vendored p5.js
+runtime.** Host-only: the p5.js preview tab and its client JS were removed on
+request. openFrameworks is a separate plugin (`dsh-openframeworks`) with its own
 tools and skill; neither package knows the other's runtime.
 
 ## What it adds
@@ -18,10 +19,9 @@ tools and skill; neither package knows the other's runtime.
   `sketch.js` is the prototype; `index.html`, `p5.min.js`, `README.md` and
   `NOTES.md` are generated. Edit `sketch.js`; add a tunable to the shell's
   `params` array and read it through `window.__dshProtoLab__.param(name)`.
-- **A live p5.js tab.** The **p5.js** tab lists runs in the right bar, frames the
-  self-contained preview, and lets a person reroll the seed or open the run in a
-  browser. A run address (`lab/p5js/<slug>/index.html`) opens here; an ordinary
-  page or an openFrameworks run does not.
+- **No preview tab.** The right-bar p5.js tab and its `lib/client.js` were removed on
+  request. The host still exposes `/api/dsh-p5js/state`, `/preview` and
+  `/vendor/p5.js`; use `p5js_new` to write a run and open its own `index.html`.
 - **A committed, checked example library.** `flow-field` and `attractor-nodes`
   live beside the `p5js-prototypes` skill and instantiate with
   `p5js_new action=example example=<slug>`.
@@ -38,15 +38,14 @@ tools and skill; neither package knows the other's runtime.
 | tools | 5 (`p5js_open`, `p5js_runtimes`, `p5js_new`, `p5js_read`, `p5js_lint`) |
 | skills | 1 (`p5js-prototypes`) |
 | examples | 2 checked p5.js runs (`flow-field`, `attractor-nodes`) |
-| tab | **p5.js**, an `extension`-band type for `lab/p5js/<slug>/*.html` |
+| tab | none - the p5.js preview tab and its client JS were removed |
 | routes | `GET /api/dsh-p5js/state`, `GET /api/dsh-p5js/preview?run=&seed=`, `GET /api/dsh-p5js/vendor/p5.js` |
 | touches | no core row disabled, no fork, no npm dependency, no bundled binary |
 
 The preview route composes ONE self-contained page - the vendored p5.js, the
 sketch and the stylesheet inlined - and returns a CSP that permits no network at
-all. That is what lets the tab frame it with `sandbox="allow-scripts"` and no
-same-origin. A run's own `index.html` beside it still works when opened directly
-from disk.
+all. It remains for callers but no right-bar tab frames it now. A run's own
+`index.html` beside it works when opened directly from disk.
 
 ## Requirements and limits
 
@@ -80,5 +79,5 @@ weakened to make a change pass.
 ## Install
 
 Both installers discover `dsh-p5js` under `packages/`, link the bundle, and copy
-its skill into `$DSH_HOME/skills`. Restart the harness, then open the p5.js tab
-or ask the agent for a `p5js_new` run.
+its skill into `$DSH_HOME/skills`. Restart the harness, then ask the agent for a
+`p5js_new` run (or open the run's own `index.html`).

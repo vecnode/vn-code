@@ -1,0 +1,11 @@
+# dsh-gridcraft bundle layer (alpha).
+#
+# One row ('gridcraft') owns the host half: five grid_* tools over the machine's
+# own GridCraft CLI, plus the three gridcraft-* skills.
+#
+# Host-only: no dsh.client, no tab, no slot registrations, no routes. Nothing is
+# vendored and nothing is downloaded: gridcraft-cli is the user's own program.
+# Discovered from DSH_GRIDCRAFT_CLI, PATH, or the normal GridCraft install folder.
+- insert:
+    - id: gridcraft
+      name: 'dsh-gridcraft'

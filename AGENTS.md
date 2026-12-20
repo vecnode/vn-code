@@ -87,8 +87,9 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
   bundled engine), `dsh-audio`, `dsh-video`, `dsh-media`
   (the only owner of ffmpeg), `dsh-supercollider` (SuperCollider: eleven `sc_*` tools
   over a warm `sclang` session and a hand-written OSC client, the `.schelp`
-  reference indexed, five skills whose every example a check compiles, one small
-  console tab — host half plus UI, no bundled binary), `dsh-diagrams`,
+  reference indexed, five skills whose every example a check compiles, host-only
+  after the console tab was removed, no bundled binary), `dsh-diagrams` (host-only
+  diagram tools, kit and reference corpus after the tab and its client JS were removed),
   `dsh-frontend-craft` (front-end design: Impeccable's Apache-2.0 corpus vendored
   at a pinned commit plus its 61-rule detector built to WebAssembly inside the
   package, five `fe_*` tools including a headless-browser render that measures
@@ -178,6 +179,12 @@ for its behaviour, `SECURITY.md` before touching credentials or the launcher, an
   `dsh-deckcraft` (slides over the user's own DeckCraft CLI: `deck_status`,
   `deck_commands`, `deck_run`, `deck_export`, three skills; host-only, zero npm
   dependencies, nothing installed),
+  `dsh-wordcraft` (Word documents over the user's own WordCraft CLI: `word_status`,
+  `word_commands`, `word_run`, `word_export`, `word_read`, three skills; host-only,
+  zero npm dependencies, nothing installed) and `dsh-gridcraft` (spreadsheets over
+  the user's own GridCraft CLI: `grid_status`, `grid_commands`, `grid_run`,
+  `grid_export`, `grid_read`, three skills; host-only, zero npm dependencies,
+  nothing installed),
   `dsh-browser`, `dsh-themes`, `dsh-cmdbar`, `dsh-modal`, `dsh-skills`,
   `dsh-ui-state`, `dsh-open-in-app`.
 - A package may carry its OWN checks under `packages/<name>/checks/`, run with

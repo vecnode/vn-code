@@ -44,6 +44,7 @@ way and what it touches. The exact versions are in
 | [`dsh-editor`](packages/dsh-editor/README.md) | CodeMirror 6 editor tabs with Markdown preview and PDF export. |
 | [`dsh-frontend-craft`](packages/dsh-frontend-craft/README.md) | Five `fe_*` tools, a 61-rule detector and the bundled skill (host-only, no tab). |
 | [`dsh-gittree`](packages/dsh-gittree/README.md) | Read-only History tab with the workspace commit graph. |
+| [`dsh-gridcraft`](packages/dsh-gridcraft/README.md) | Five `grid_*` tools over the GridCraft CLI for spreadsheets. |
 | [`dsh-huggingface`](packages/dsh-huggingface/README.md) | Five `hf_*` tools over the `hf` CLI and the local HF cache. |
 | [`dsh-hyperframes`](packages/dsh-hyperframes/README.md) | Six `anim_*` tools that author, check and render HyperFrames. |
 | [`dsh-image`](packages/dsh-image/README.md) | Image viewer tab: fit, zoom, pan and inspect pixels. |
@@ -55,7 +56,7 @@ way and what it touches. The exact versions are in
 | [`dsh-open-in-app`](packages/dsh-open-in-app/README.md) | Open In... file-manager entries (Explorer, Finder, xdg-open). |
 | [`dsh-openframeworks`](packages/dsh-openframeworks/README.md) | Five `openframeworks_*` tools and a skill for native openFrameworks prototypes. |
 | [`dsh-pdf`](packages/dsh-pdf/README.md) | Five `pdf_*` tools over pdf.js, plus the PDF reader tab. |
-| [`dsh-p5js`](packages/dsh-p5js/README.md) | Five `p5js_*` tools, examples, a skill and the live p5.js tab for browser sketches. |
+| [`dsh-p5js`](packages/dsh-p5js/README.md) | Five `p5js_*` tools, examples and a skill for browser sketches (host-only; no tab). |
 | [`dsh-rea`](packages/dsh-rea/README.md) | Five `rea_*` tools over the local REA install, with stored reports. |
 | [`dsh-research`](packages/dsh-research/README.md) | Nine `rs_*` tools over a claim/source ledger, plus eight skills. |
 | [`dsh-rightbar`](packages/dsh-rightbar/README.md) | The right bar: tab strip, docking panel and tab registry. |
@@ -70,6 +71,7 @@ way and what it touches. The exact versions are in
 | [`dsh-themes`](packages/dsh-themes/README.md) | Pack header controls, themes, screenshot, zoom and left-band rows. |
 | [`dsh-ui-state`](packages/dsh-ui-state/README.md) | Pack UI state persisted host-side: zoom, theme and layout. |
 | [`dsh-video`](packages/dsh-video/README.md) | Video player tab with facts, chapters and remux/transcode. |
+| [`dsh-wordcraft`](packages/dsh-wordcraft/README.md) | Five `word_*` tools over the WordCraft CLI for Word documents. |
 | [`dsh-vn-master`](packages/dsh-vn-master/README.md) | Pack's final layer: disables telemetry rows and `dsh-browser`. |
 | [`dsh-wsl`](packages/dsh-wsl/README.md) | Three `wsl_*` tools over the machine's own WSL distribution. |
 

@@ -3261,6 +3261,14 @@ const syncSource = readFileSync(path.join(repo, 'scripts/tools/sync-vendored.ps1
   }
 }
 check('right bar has no two-pane cap', /dockPaneIds\)\((?:state|layout|surface\.layout)\)\.length [<>]=? 2/.test(barSource), false)
+// The Start tab was asked to read as a list: every entry 100% wide, one entry
+// per line, with title and description on that line and the shortcut at its end.
+check(
+  'the Start tab is one full-width column of one-line rows',
+  barSource.includes('.geFEbW_guide{--dsl-guide-entry-radius:var(--dsw-radius-xl);box-sizing:border-box;flex:auto;justify-content:stretch;align-content:start;align-items:stretch;gap:8px;padding:14px;display:grid;grid-template-columns:minmax(0,1fr);overflow-y:auto}') &&
+    barSource.includes('.geFEbW_entryText{flex-direction:row;align-items:baseline;flex:1;gap:8px;min-width:0;display:flex;overflow:hidden}') &&
+    barSource.includes('.geFEbW_entry{box-sizing:border-box;width:100%;max-width:none;min-width:0;min-height:38px;'),
+)
 const dockTreeSource = readFileSync(path.join(repo, 'packages/dsh-rightbar/vendor/dock-tree.js'), 'utf8')
 // alpha.3, and the reason the cap lift alone was not enough: the kit RENDERS a
 // docked layout with `DockLayout`, which draws one pane or two side by side and
@@ -3412,152 +3420,19 @@ check(
   )
 }
 
-// ------------------------------------------------------- dsh-supercollider
-// The console tab. It was the pack's one bundle with NO section here: the
-// `sidebarRightTabs.register` call copies a `guide` entry verbatim and the bar's
-// guide body calls `entry.title()` and `entry.description?.()` while it draws the
-// capsule, so a capsule written with `label` and a plain string threw inside the
-// START PAGE'S own render - and the slots core abdicates the entry a render crashed
-// in, so the Start tab drew nothing while its chip stayed. Nothing here loaded this
-// bundle, so nothing called those fields. The two calls are made below, from the
-// pack-wide check that owns every browser bundle, and the package's own
-// `check-sc-wiring.mjs` pins the same contract where it travels.
-{
-  const sc = loadBundle('packages/dsh-supercollider/lib/client.js', {})
-  check('supercollider bundle id', sc.id, 'dsh-supercollider')
-  check('supercollider inject', JSON.stringify(sc.exports.inject), '["slots","sidebarRightTabs"]')
-  const scCssTag = sc.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-supercollider/console.css').pop()
-  const scCss = scCssTag ? scCssTag.textContent : ''
-  check('supercollider stylesheet injected', scCss.includes('.dsu-console{') && scCss.includes('.dsu-in input{'))
-  const scTypes = []
-  const scSeats = {}
-  sc.exports.apply({
-    slots: {
-      inject: (name, fn) => fn(),
-      register(spec, component) {
-        scSeats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
-        return () => {}
-      },
-    },
-    sidebarRightTabs: { register: (definition) => (scTypes.push(definition), () => {}), entries: () => [] },
-    effect: (fn) => fn(),
-    logger: { debug() {}, warn() {} },
-  })
-  check('supercollider type registered', scTypes.length === 1 && scTypes[0].id + '/' + scTypes[0].kind, 'dsh-supercollider/dsh-supercollider')
-  check('supercollider claims a piece, not a text file', scTypes[0].canOpen('pieces/drone.scd') && scTypes[0].canOpen('notes.txt') === false, true)
-  // THE CAPSULE, CALLED - the two expressions the Start page evaluates.
-  const scCapsule = (scTypes[0].guide ?? [])[0] ?? {}
-  check(
-    'supercollider guide capsule answers the Start page',
-    typeof scCapsule.title === 'function' && typeof scCapsule.description === 'function' && scCapsule.title() === 'SuperCollider console' && scCapsule.description().length > 0 && Number.isFinite(scCapsule.order),
-  )
-  check('supercollider capsule carries no bare `label`', scCapsule.label === undefined, true)
-  check(
-    'supercollider seats',
-    Object.keys(scSeats).sort().join(','),
-    'sidebar.right.pane.tab#dsh-supercollider,sidebar.right.pane.tab.title#dsh-supercollider',
-  )
-  const scTitle = scSeats['sidebar.right.pane.tab.title#dsh-supercollider'].component
-  const scBody = scSeats['sidebar.right.pane.tab#dsh-supercollider'].component
-  check('supercollider title seat renders', renderToStaticMarkup(h(scTitle)).includes('SuperCollider'))
-  const scMarkup = renderToStaticMarkup(h(scBody))
-  check('supercollider console renders its frame', scMarkup.includes('class="dsu-console"') && scMarkup.includes('sclang — Enter to send') && scMarkup.includes('>Stop<'))
-}
-
 // ------------------------------------------ removed right-bar tabs
-// The Frontend craft, Docker and Research tabs were removed on request. Their
-// plugins, tools, routes and skills stay; only the browser halves are gone.
-// These assertions pin the absence so a client bundle cannot come back through
-// a manifest or a stale file without this check failing.
-for (const name of ['dsh-frontend-craft', 'dsh-docker', 'dsh-research']) {
+// The Frontend craft, Docker, Research, SuperCollider, p5.js and Diagrams tabs
+// were removed on request. Their plugins, tools, routes and skills stay; only
+// the browser halves are gone. These assertions pin the absence so a client
+// bundle cannot come back through a manifest or a stale file without a failure.
+for (const name of ['dsh-frontend-craft', 'dsh-docker', 'dsh-research', 'dsh-supercollider', 'dsh-p5js', 'dsh-openframeworks', 'dsh-diagrams']) {
   const manifest = JSON.parse(readFileSync(path.join(repo, 'packages', name, 'package.json'), 'utf8'))
   check(name + ': the right-bar tab is removed', manifest.dsh.client === undefined && manifest.exports['./client'] === undefined, true)
   check(name + ': the client bundle is gone', existsSync(path.join(repo, 'packages', name, 'lib', 'client.js')), false)
   const source = readFileSync(path.join(repo, 'packages', name, 'lib', 'index.js'), 'utf8')
   check(name + ': the host half does not claim a tab', /sidebarRightTabs|sidebar\.right\.pane\.tab/.test(source), false)
 }
-
-// ---------------------------------------------------------------- dsh-p5js
-// The p5.js tab: a frame with a run picker, over the host's own composed preview.
-//
-// The interesting claim is `canOpen`, which is where this tab could take over
-// EVERY `.html` in the workspace if it were written carelessly. It is narrowed to
-// an address that resolves to a p5.js run - and openFrameworks runs are a
-// different plugin, so they are refused here. Both directions are driven below.
-{
-  const p5 = loadBundle('packages/dsh-p5js/lib/client.js', {})
-  check('p5 bundle id', p5.id, 'dsh-p5js')
-  check('p5 inject', JSON.stringify(p5.exports.inject), '["slots","sidebarRightTabs"]')
-  const p5CssTag = p5.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-p5js/lab.css').pop()
-  check('p5 stylesheet injected', p5CssTag !== undefined && p5CssTag.textContent.includes('.dpl-frame iframe{') && p5CssTag.textContent.includes('.dpl-list{'))
-  const p5Types = []
-  const p5Seats = {}
-  p5.exports.apply({
-    slots: {
-      inject: (name, fn) => fn(),
-      register(spec, component) {
-        p5Seats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
-        return () => {}
-      },
-    },
-    sidebarRightTabs: { register: (definition) => (p5Types.push(definition), () => {}), entries: () => [] },
-    effect: (fn) => fn(),
-    logger: { debug() {}, warn() {} },
-  })
-  check('p5 type registered', p5Types.length === 1 && p5Types[0].id + '/' + p5Types[0].kind, 'dsh-p5js/dsh-p5js')
-  check(
-    'p5 seats',
-    Object.keys(p5Seats).sort().join(','),
-    'sidebar.right.pane.tab#dsh-p5js,sidebar.right.pane.tab.title#dsh-p5js',
-  )
-  check('p5 seats a body and a title', p5Seats['sidebar.right.pane.tab#dsh-p5js'] !== undefined && p5Seats['sidebar.right.pane.tab.title#dsh-p5js'] !== undefined, true)
-
-  // THE NARROWING, both ways. A p5 run's entry point opens; an ordinary page or
-  // an openFrameworks run does not - the other runtime is dsh-openframeworks now.
-  const open = p5Types[0].canOpen
-  const opens = [
-    'lab/p5js/flow-field/index.html',
-    '/abs/workspace/lab/p5js/flow-field/index.html',
-    'lab\\p5js\\flow-field\\index.html',
-    'lab/p5js/flow-field/notes.html?v=2',
-  ]
-  const refuses = [
-    'index.html',
-    'docs/guide.html',
-    'packages/dsh-p5js/README.md',
-    'lab/p5js/index.html',
-    'lab/flow-field/index.html',
-    'lab/p5js/flow-field/sketch.js',
-    'lab/openframeworks/drifting-field/index.html',
-  ]
-  check('p5 opens a p5 run entry point', opens.every((address) => open(address) === true), true)
-  check('p5 refuses everything that is not a p5 run', refuses.every((address) => open(address) === false), true)
-  check('p5 reads the run out of the address', p5.exports.__internals.runFromAddress('lab/p5js/flow-field/index.html').run, 'p5js/flow-field')
-  check('p5 answers null for an openFrameworks run', p5.exports.__internals.runFromAddress('lab/openframeworks/drifting-field/index.html'), null)
-
-  // The capsule, CALLED - the two expressions the Start page evaluates.
-  const p5Capsule = (p5Types[0].guide ?? [])[0] ?? {}
-  check(
-    'p5 guide capsule answers the Start page',
-    typeof p5Capsule.title === 'function' && typeof p5Capsule.description === 'function' && p5Capsule.title() === 'p5.js' && p5Capsule.description().length > 0 && Number.isFinite(p5Capsule.order),
-  )
-  check('p5 capsule carries no bare `label`', p5Capsule.label === undefined, true)
-
-  const p5Title = p5Seats['sidebar.right.pane.tab.title#dsh-p5js'].component
-  const p5Body = p5Seats['sidebar.right.pane.tab#dsh-p5js'].component
-  check('p5 title seat renders', renderToStaticMarkup(h(p5Title, { address: 'lab/p5js/flow-field/index.html' })).includes('flow-field'))
-  const p5Markup = renderToStaticMarkup(h(p5Body, { address: null }))
-  check('p5 lab renders its frame', p5Markup.includes('class="dpl"') && p5Markup.includes('class="dpl-bar"') && p5Markup.includes('Reroll'))
-
-  // The openFrameworks split is real: its package has no browser half and no tab,
-  // and the old combined dsh-proto-lab package is gone from disk.
-  const ofManifest = JSON.parse(readFileSync(path.join(repo, 'packages/dsh-openframeworks/package.json'), 'utf8'))
-  check('openFrameworks has its own bundle, with no browser half', ofManifest.name === 'dsh-openframeworks' && ofManifest.dsh.client === undefined && ofManifest.exports['./client'] === undefined, true)
-  check('openFrameworks has no lib/client.js', existsSync(path.join(repo, 'packages/dsh-openframeworks/lib/client.js')), false)
-  check('the old combined proto-lab package is gone', existsSync(path.join(repo, 'packages/dsh-proto-lab')), false)
-  const ofHost = readFileSync(path.join(repo, 'packages/dsh-openframeworks/lib/index.js'), 'utf8')
-  check('openFrameworks is host-only', /sidebarRightTabs|sidebar\.right\.pane\.tab/.test(ofHost) === false, true)
-}
+check('the old combined proto-lab package is gone', existsSync(path.join(repo, 'packages/dsh-proto-lab')), false)
 
 // -------------------------------------------------------------- dsh-browser
 // The Browser tab, and the REPLACEMENT for the shipped iframe one. This bundle
@@ -3707,517 +3582,6 @@ for (const name of ['dsh-frontend-craft', 'dsh-docker', 'dsh-research']) {
   )
 }
 
-// ------------------------------------------------------------- dsh-diagrams
-// The diagrams bundle registers TWO tab types (one per diagram, plus the
-// conversation index whose guide entry opens it), their keyed bodies and
-// titles, and one conversation card per diagram tool. These checks drive the
-// real factory with a stub ctx and render the seats the shell would render.
-const diagrams = loadBundle('packages/dsh-diagrams/lib/client.js', {})
-check('diagrams bundle id', diagrams.id, 'dsh-diagrams')
-check(
-  'diagrams inject',
-  JSON.stringify(diagrams.exports.inject),
-  '["slots","sidebarRightTabs"]',
-)
-const diagTypes = []
-const diagSeats = {}
-const openedTabs = []
-const diagTabTypes = { register: (definition) => (diagTypes.push(definition), () => {}), entries: () => [] }
-diagrams.exports.apply({
-  slots: {
-    inject: (name, fn) => fn(),
-    register(spec, component) {
-      diagSeats[spec.name + (spec.key ? '#' + spec.key : '')] = { spec, component }
-      return () => {}
-    },
-  },
-  sidebarRightTabs: diagTabTypes,
-  get: (name) => (name === 'sidebarRight' ? { openResource: (address) => openedTabs.push(address) } : undefined),
-  effect: (fn) => fn(),
-  logger: { debug() {}, warn() {} },
-})
-check('diagrams registers two tab types', diagTypes.length, 2)
-// The stylesheet is injected when the row activates (apply), so it is read
-// here rather than at load time.
-const diagCssTag = diagrams.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-diagrams/diagrams.css').pop()
-const diagCss = diagCssTag ? diagCssTag.textContent : ''
-check(
-  'diagrams stylesheet injected',
-  diagCss.includes('.dsd-root{') &&
-    diagCss.includes('.dsd-card{') &&
-    diagCss.includes('.dsd-pill[data-status="ok"]') &&
-    diagCss.includes('.dsd-svg svg{') &&
-    diagCss.includes('.dsd-zoomBox{') &&
-    diagCss.includes('.dsd-zoomBar{'),
-)
-// The panel's toolbar is the same 38px border-box top bar the Files tab, the
-// document preview, the editor and the History tab use, so every right-column
-// pane draws its first hairline on the y=76 line.
-check(
-  'diagrams top bar is the 38px pane header',
-  diagCss.includes('.dsd-tools{flex:none;display:flex;align-items:center;gap:6px;box-sizing:border-box;height:38px;padding:0 10px 0 12px;'),
-)
-const viewerType = diagTypes.find((entry) => entry.kind === 'diagram')
-const indexType = diagTypes.find((entry) => entry.kind === 'diagrams')
-check('viewer type identity', viewerType.id, 'dsh-diagrams-viewer')
-check('index type identity', indexType.id, 'dsh-diagrams-index')
-// One tab per DIAGRAM: a resource kind whose glob owns the address the host's
-// tool results carry, in the extension band so it beats any shipped viewer. The
-// THIRD pattern is the Diagram Design kit's: a vendored example opens in this
-// same tab, which is why the kit registers no tab type of its own.
-check(
-  'viewer owns the diagram address grammar',
-  viewerType.patterns.join(',') + '/' + viewerType.priority,
-  'dsh-resource://diagram/session/**,dsh-resource://diagram/library/**,dsh-resource://diagram/example/**/extension',
-)
-check('viewer claims a host address', viewerType.patterns[0].includes('dsh-resource://diagram/session/'))
-// A LIBRARY address names no conversation: that is what makes one tab - and one
-// citation - work from every chat.
-check('viewer claims the library address too', viewerType.patterns[1] === 'dsh-resource://diagram/library/**')
-// The kit example address is the third shape, and it is a RESOURCE address (no
-// conversation): the tab draws a file the plugin ships.
-check('viewer claims the kit example address', viewerType.patterns[2] === 'dsh-resource://diagram/example/**')
-check('viewer has no guide entry', viewerType.guide === undefined)
-// The index is a PAGE type: no patterns, so it never competes for a file
-// address, and its one guide entry sits after Files (10), Editor (20) and
-// History (30) on the "+" / Start page.
-check('index is a page type', indexType.patterns === undefined)
-check('index guide entry', indexType.guide.map((entry) => entry.order + ':' + entry.title()).join(','), '40:Diagrams')
-check('index chip title', indexType.title(), 'Diagrams')
-check(
-  'diagrams seats',
-  Object.keys(diagSeats).sort().join(','),
-  [
-    'sidebar.right.pane.tab#dsh-diagrams-index',
-    'sidebar.right.pane.tab#dsh-diagrams-viewer',
-    'sidebar.right.pane.tab.title#dsh-diagrams-index',
-    'sidebar.right.pane.tab.title#dsh-diagrams-viewer',
-    'tool.call.toolview#diagram_delete',
-    'tool.call.toolview#diagram_kit',
-    'tool.call.toolview#diagram_patch',
-    'tool.call.toolview#diagram_publish',
-    'tool.call.toolview#diagram_read',
-    'tool.call.toolview#diagram_verify',
-    'tool.call.toolview#diagram_write',
-  ].join(','),
-)
-// The chip of a diagram tab is the diagram's own name; with nothing loaded yet
-// it falls back to the id the address carries rather than an empty chip.
-const viewerAddress = 'dsh-resource://diagram/session/sess-1/auth-flow'
-check('viewer chip falls back to the address id', viewerType.title(viewerAddress), 'auth-flow')
-
-const ViewerBody = diagSeats['sidebar.right.pane.tab#dsh-diagrams-viewer'].component
-const viewerTab = { id: 'tabD', contentId: viewerAddress, title: 'auth-flow', navigation: { revision: 0 } }
-const viewerMarkup = renderToStaticMarkup(h(ViewerBody, { useTabInfo: () => ({ tab: viewerTab }), sessionId: 'sess-1' }))
-check('viewer body waits for the store', viewerMarkup.includes('Loading the diagram...'))
-const badTab = { id: 'tabE', contentId: 'sidebar://diagrams', title: 'Diagrams', navigation: { revision: 0 } }
-check(
-  'viewer body rejects a non-diagram address',
-  renderToStaticMarkup(h(ViewerBody, { useTabInfo: () => ({ tab: badTab }), sessionId: 'sess-1' })).includes('carries no diagram address'),
-)
-
-const IndexBody = diagSeats['sidebar.right.pane.tab#dsh-diagrams-index'].component
-const indexMarkup = renderToStaticMarkup(h(IndexBody, { sessionId: 'sess-1' }))
-check('index body renders its empty state', indexMarkup.includes('Nothing yet: this conversation has no diagrams and the library is empty.'))
-check(
-  'index body offers both engines',
-  indexMarkup.includes('>New Mermaid<') && indexMarkup.includes('>New TikZ<') && indexMarkup.includes('dsh-diagrams 0.1.0-alpha.9'),
-)
-// The index is where the LIBRARY becomes visible: the file bar always counts
-// both halves, and the two labelled lists are asserted from the source below
-// (with an empty store the page draws its empty state instead).
-check('index counts the shared library', indexMarkup.includes('in the library') && indexMarkup.includes(' here'))
-check('index title seat', renderToStaticMarkup(h(diagSeats['sidebar.right.pane.tab.title#dsh-diagrams-index'].component, {})), 'Diagrams')
-// With no kit vendored the section is simply absent: a machine without the tree
-// must not draw an empty frame or an error, which is what `available` gates.
-check('index draws no kit section without the vendored kit', indexMarkup.includes('Design kit') === false)
-
-// The kit section and the html frame. The store is filled from the host's own
-// state route, so the double answers THAT route with a real payload and the pane
-// is rendered from it - the same path the browser takes.
-const kitTypes = [
-  { id: 'architecture', name: 'Architecture \u00b7 Diagram Design', subject: 'Content site in production', variants: ['plain', 'full', 'dark'], defaultVariant: 'plain', documented: true, references: ['references/type-architecture.md'], bytes: 39116 },
-  { id: 'venn', name: 'Venn \u00b7 Diagram Design', subject: 'Two sets', variants: ['plain'], defaultVariant: 'plain', documented: true, references: ['references/type-venn.md'], bytes: 5079 },
-  { id: 'bubble', name: 'Bubble \u00b7 Diagram Design', subject: 'Scatter variant', variants: ['plain'], defaultVariant: 'plain', documented: false, references: [], bytes: 6929 },
-]
-const kitHtml = {
-  id: 'kit-venn',
-  kind: 'html',
-  title: 'Venn',
-  scope: 'conversation',
-  address: 'dsh-resource://diagram/session/sess-1/kit-venn',
-  source: '<!doctype html><html><body><svg role="img" aria-labelledby="v-t v-d"><title id="v-t">V</title><desc id="v-d">d</desc></svg></body></html>',
-  status: 'ok',
-  diagramType: 'html',
-  diagnostics: [],
-  warnings: [],
-  render: null,
-  verification: { state: 'pending', revision: 1 },
-  revision: 1,
-  bytes: 190,
-  lines: 1,
-  by: 'kit',
-}
-const kitState = {
-  ok: true,
-  session: 'sess-1',
-  diagrams: [kitHtml],
-  library: [],
-  libraryPath: '/home/.dsh/dsh-diagrams/library.json',
-  capabilities: {
-    tex: { available: true, engine: 'pdflatex' },
-    mermaid: { version: '11.17.2' },
-    library: { diagrams: 0 },
-    designKit: {
-      available: true,
-      types: kitTypes,
-      typesCount: 71,
-      starters: ['style-guide'],
-      documented: 44,
-      examples: 204,
-      files: 277,
-      upstream: { repo: 'cathrynlavery/diagram-design', commit: '7a2e22170ee838e859d8142ba825d83f8b6375e6', version: '2.6', license: 'MIT' },
-    },
-  },
-}
-const kitMarkup = renderToStaticMarkup(h(IndexBody, { sessionId: 'sess-1', preloaded: kitState }))
-check('index draws the kit section from the host catalog', kitMarkup.includes('Design kit') && kitMarkup.includes('example keys from Diagram Design'), true)
-check('the kit section lists a documented type', kitMarkup.includes('Architecture \u00b7 Diagram Design') && kitMarkup.includes('>Type<'), true)
-check('the kit section filters to the documented keys by default', kitMarkup.includes('Bubble \u00b7 Diagram Design'), false)
-check('the kit section counts both halves of the index', kitMarkup.includes('1 here'), true)
-check('the kit badge names the html kind', kitMarkup.includes('data-kind="html"'), true)
-
-// An `html` entry renders as a SANDBOXED FRAME, and the frame's src is the
-// document route at the revision being drawn - so a stale picture cannot appear.
-const htmlTab = { id: 'tabH', contentId: 'dsh-resource://diagram/session/sess-1/kit-venn', title: 'Venn', navigation: { revision: 0 } }
-const htmlMarkup = renderToStaticMarkup(h(ViewerBody, { useTabInfo: () => ({ tab: htmlTab }), sessionId: 'sess-1', preloaded: kitState }))
-check('an html diagram renders as a frame', htmlMarkup.includes('<iframe'), true)
-check('the frame is sandboxed to scripts only', /sandbox="allow-scripts"/.test(htmlMarkup), true)
-check('the frame never gets same-origin', /allow-same-origin/.test(htmlMarkup), false)
-check(
-  'the frame loads the document route at this revision',
-  /src="\/api\/dsh-diagrams\/document\?session=sess-1&amp;id=kit-venn&amp;revision=1/.test(htmlMarkup),
-  true,
-)
-check('the frame carries a theme', /(&amp;|&)theme=(dark|light)/.test(htmlMarkup), true)
-// The export MENU is closed until it is asked for, so the formats this kind
-// offers are read from the source's own per-kind list rather than from a menu
-// that has not been opened. What matters is that `html` never claims a PNG.
-const exportFormats = /const formats = kind === 'tikz' \? \['tex', 'pdf', 'svg', 'png'\] : kind === 'html' \? \['html', 'svg'\] : kind === 'figure' \? \['json', 'svg', 'png'\] : \['mmd', 'md', 'svg', 'png'\]/
-check('each kind declares only the formats it has', exportFormats.test(readFileSync(path.join(repo, 'packages/dsh-diagrams/lib/client.js'), 'utf8')), true)
-check('the html tab shows its own kind', htmlMarkup.includes('>Design<'), true)
-
-// A kit example is the THIRD address shape, and it opens in the same tab type -
-// with "Use this" as the only way to change anything, because the vendored file
-// is not this conversation's to edit.
-const exampleTab = { id: 'tabX', contentId: 'dsh-resource://diagram/example/venn', title: 'venn', navigation: { revision: 0 } }
-const exampleMarkup = renderToStaticMarkup(h(ViewerBody, { useTabInfo: () => ({ tab: exampleTab }), sessionId: 'sess-1' }))
-check('an example tab renders the vendored example frame', /\/api\/dsh-diagrams\/example\?id=venn/.test(exampleMarkup), true)
-check('an example tab offers "Use this"', exampleMarkup.includes('>Use this<'), true)
-check('an example tab says it is vendored', exampleMarkup.includes('vendored Diagram Design example'), true)
-check('an example tab offers no Editor drawer', exampleMarkup.includes('>Source<'), false)
-const exampleTitle = viewerType.title('dsh-resource://diagram/example/venn')
-check('an example tab is titled by the address', exampleTitle, 'venn')
-
-// The refused case: an html entry the host refused is NOT framed at all.
-const refusedState = {
-  ok: true,
-  session: 'sess-2',
-  diagrams: [{ ...kitHtml, id: 'refused-page', status: 'error', diagnostics: [{ kind: 'safety', text: 'a remote reference' }] }],
-  library: [],
-  capabilities: {
-    tex: { available: true },
-    mermaid: { version: '11.17.2' },
-    library: { diagrams: 0 },
-    designKit: { available: true, types: kitTypes, typesCount: 71, documented: 44, examples: 204, upstream: { commit: 'x'.repeat(40) } },
-  },
-}
-const refusedTab = { id: 'tabR', contentId: 'dsh-resource://diagram/session/sess-2/refused-page', title: 'Refused', navigation: { revision: 0 } }
-const refusedMarkup = renderToStaticMarkup(h(ViewerBody, { useTabInfo: () => ({ tab: refusedTab }), sessionId: 'sess-2', preloaded: refusedState }))
-check('a refused document is never framed', refusedMarkup.includes('<iframe'), false)
-check('a refused document says so', refusedMarkup.includes('was refused'), true)
-
-// The conversation card draws from the tool call itself, so it is right on
-// replay. The block shapes are the SHELL's: a call still running is a call
-// block with no `kind` (`ui-tool` reads `done = "kind" in block`), and a
-// settled call is a `tool-result` block carrying `call.argsRaw` plus the
-// presentation `meta` the host declared - which is where a `diagram_write`
-// gets its id, because the write itself never names one.
-const WriteCard = diagSeats['tool.call.toolview#diagram_write'].component
-const writeArgs = JSON.stringify({ kind: 'tikz', title: 'Layers', source: '\\node {A};' })
-const runningMarkup = renderToStaticMarkup(
-  h(WriteCard, {
-    toolName: 'diagram_write',
-    sessionId: 'sess-1',
-    block: { callId: 'c1', name: 'diagram_write', argsRaw: writeArgs, subCalls: [] },
-  }),
-)
-check('write card shows the pending state', runningMarkup.includes('Writing a diagram...'))
-check('write card offers no link while it runs', runningMarkup.includes('Open tab') === false)
-const settledMarkup = renderToStaticMarkup(
-  h(WriteCard, {
-    toolName: 'diagram_write',
-    sessionId: 'sess-1',
-    block: {
-      kind: 'tool-result',
-      callId: 'c1',
-      call: { name: 'diagram_write', argsRaw: writeArgs },
-      content: [{ type: 'text', text: 'Wrote diagram "layers" (tikz) - status: ok.' }],
-      isError: false,
-      meta: {
-        id: 'layers',
-        kind: 'tikz',
-        title: 'Layers',
-        status: 'ok',
-        address: 'dsh-resource://diagram/session/sess-1/layers',
-      },
-      subCalls: [],
-    },
-  }),
-)
-check('a settled write is not still writing', settledMarkup.includes('Writing a diagram...') === false)
-check(
-  'write card names the diagram the host created',
-  settledMarkup.includes('TikZ') && settledMarkup.includes('Layers') && settledMarkup.includes('layers'),
-)
-check('write card links its tab', settledMarkup.includes('>Open tab<'))
-check('write card keeps the picture behind the toggle', settledMarkup.includes('>Show<') && settledMarkup.includes('dsd-cardBody') === false)
-// A call that never settled (an interrupted turn) still has to render honestly
-// instead of claiming a diagram it never wrote.
-const callOnlyMarkup = renderToStaticMarkup(
-  h(WriteCard, {
-    toolName: 'diagram_write',
-    sessionId: 'sess-1',
-    block: { callId: 'c2', name: 'diagram_write', argsRaw: JSON.stringify({ kind: 'mermaid', source: 'flowchart TD\n A-->B' }), subCalls: [] },
-  }),
-)
-check('write card survives a call with no title yet', callOnlyMarkup.includes('dsd-card'))
-// A replayed log can settle a call whose call block is gone (`call: null`): the
-// view in `meta` still names the diagram, and nothing may dereference the args.
-const calllessMarkup = renderToStaticMarkup(
-  h(WriteCard, {
-    toolName: 'diagram_write',
-    sessionId: 'sess-1',
-    block: {
-      kind: 'tool-result',
-      callId: 'c6',
-      call: null,
-      content: [{ type: 'text', text: 'Wrote diagram "layers" (tikz) - status: ok.' }],
-      isError: false,
-      meta: { id: 'layers', kind: 'tikz', title: 'Layers', status: 'ok' },
-      subCalls: [],
-    },
-  }),
-)
-check('write card survives a missing call block', calllessMarkup.includes('Layers') && calllessMarkup.includes('>Open tab<'))
-
-const ReadCard = diagSeats['tool.call.toolview#diagram_read'].component
-check(
-  'read card names the index',
-  renderToStaticMarkup(h(ReadCard, { toolName: 'diagram_read', sessionId: 'sess-1', block: { callId: 'c3', name: 'diagram_read', argsRaw: '{}', subCalls: [] } })).includes(
-    'Diagram index',
-  ),
-)
-const readNamedMarkup = renderToStaticMarkup(
-  h(ReadCard, {
-    toolName: 'diagram_read',
-    sessionId: 'sess-1',
-    block: {
-      kind: 'tool-result',
-      callId: 'c4',
-      call: { name: 'diagram_read', argsRaw: JSON.stringify({ id: 'auth-flow' }) },
-      content: [{ type: 'text', text: 'auth-flow' }],
-      isError: false,
-      meta: { id: 'auth-flow', kind: 'mermaid', title: 'Auth flow', status: 'ok', address: 'dsh-resource://diagram/session/sess-1/auth-flow' },
-      subCalls: [],
-    },
-  }),
-)
-check('read card links the diagram it read', readNamedMarkup.includes('auth-flow') && readNamedMarkup.includes('>Open tab<'))
-const DeleteCard = diagSeats['tool.call.toolview#diagram_delete'].component
-check(
-  'delete card is a one-liner',
-  renderToStaticMarkup(
-    h(DeleteCard, { toolName: 'diagram_delete', sessionId: 'sess-1', block: { callId: 'c5', name: 'diagram_delete', argsRaw: JSON.stringify({ id: 'old-one' }), subCalls: [] } }),
-  ).includes('Deleted diagram') &&
-    renderToStaticMarkup(
-      h(DeleteCard, { toolName: 'diagram_delete', sessionId: 'sess-1', block: { callId: 'c5', name: 'diagram_delete', argsRaw: JSON.stringify({ id: 'old-one' }), subCalls: [] } }),
-    ).includes('old-one'),
-)
-// A mounted index tab re-reads the host when it becomes visible again: that is
-// what keeps an open "Diagrams" page in step with writes made in the chat.
-check(
-  'the index re-reads on visibility',
-  readFileSync(path.join(repo, 'packages/dsh-diagrams/lib/client.js'), 'utf8').includes('tabInfoNow(props)'),
-)
-// The client never invents the host's routes: the vendored engine, the state
-// and the artifact routes are the ones lib/index.js registers.
-const diagSource = readFileSync(path.join(repo, 'packages/dsh-diagrams/lib/client.js'), 'utf8')
-check(
-  'client routes match the host half',
-  [
-    '/api/dsh-diagrams/state',
-    '/api/dsh-diagrams/diagram',
-    '/api/dsh-diagrams/artifact',
-    '/api/dsh-diagrams/export',
-    '/api/dsh-diagrams/render-report',
-    '/api/dsh-diagrams/vendor/mermaid.js',
-  ].every((route) => diagSource.includes(route)),
-)
-check('client loads the engine as a classic script', diagSource.includes('new Blob([source]') && diagSource.includes('window.mermaid'))
-
-// THE RENDER TRAP. `mermaid.render(id, source)` with no container builds a
-// `#d<id>` div on document.body and only removes it on the success path; when
-// the engine drew its own error diagram into it first, what stays in the page
-// is a full-size "Syntax error in text / mermaid version <v>" picture - one per
-// failed render. Three things keep that out of the interface, and all three are
-// load-bearing, so each is asserted here rather than left to review.
-check('the engine is told never to draw its own errors', diagSource.includes('suppressErrorRendering: true'))
-check('a source is parsed before it is rendered', diagSource.indexOf('await mermaid.parse(text)') < diagSource.indexOf('await mermaid.render('))
-check(
-  'every render goes into a container the plugin owns',
-  /mermaid\.render\(id,\s*text,\s*mermaidHost\(\)\)/.test(diagSource),
-)
-check('the render host is offscreen and out of the flow', /renderHost\.style\.cssText[^\n]*left:-100000px/.test(diagSource))
-check('engine fixtures are swept even when the render throws', /finally \{[\s\S]{0,120}sweepMermaidFixtures\(\)/.test(diagSource))
-// The one entry point the pictures use hands back a verdict instead of
-// throwing, so no surface has to remember the parse/render order.
-check('the pictures go through the safe renderer', diagSource.includes('renderMermaidSafe(source, dark)'))
-check('exports refuse a diagram that does not render', /async function mermaidSvgNow[\s\S]{0,400}if \(!result\.ok\)/.test(diagSource))
-// A Mermaid source the host already refused is never handed to the engine: it
-// has no picture to make, and asking anyway is exactly what used to produce an
-// engine error diagram.
-check(
-  'a refused Mermaid source is never rendered',
-  /entry\.kind === 'mermaid' && entry\.status === 'error'/.test(diagSource) && diagSource.includes('does not parse, so there is nothing to draw'),
-)
-
-// ZOOM. A diagram is read whole first and zoomed in on second, so the picture is
-// laid out at 80% of the pane and the ladder moves the BOX rather than applying a
-// CSS transform: a transform scales into a clipped box with no scrollable area,
-// and the reader could never reach the edge of a zoomed diagram.
-check('the reader gets a zoom ladder', /const ZOOM_STEPS = \[0\.25, 0\.5, 0\.75, 1, 1\.25, 1\.5, 2, 3, 4\]/.test(diagSource))
-check('100% is 80% of the pane', diagSource.includes('const ZOOM_FIT_WIDTH = 80'))
-check('the picture is laid out as a share of the pane', diagSource.includes("style: { width: ZOOM_FIT_WIDTH * zoom + '%' }"))
-check('zooming in lets the picture outgrow its natural width', diagSource.includes("'data-zoomed': zoom > ZOOM_DEFAULT"))
-check('zoom is remembered per diagram', diagSource.includes('zoomMemory.set(zoomKey, next)'))
-check('the canvas can scroll a zoomed diagram to its left edge', diagCss.includes('justify-content:flex-start'))
-check('the zoom box never shrinks to fit', /\.dsd-zoomBox\{flex:none;/.test(diagCss))
-check(
-  'a zoomed mermaid svg overrides the max-width the engine writes',
-  diagCss.includes('.dsd-zoomBox[data-zoomed="true"] .dsd-svg svg{width:100%;max-width:none!important;height:auto}'),
-)
-// The two ways this zoom could silently zoom nothing, both of them real defects
-// found by using it: a column flex container sizes its children to their CONTENT
-// on the cross axis, so the `.dsd-svg` wrapper stayed at the svg's natural width
-// however wide the box became; and without an explicit `width:100%` on that
-// wrapper the svg's own `width:100%` resolved against the wrapper, not the box.
-check(
-  'every child of a zoomed box is stretched to it',
-  diagCss.includes('.dsd-zoomBox[data-zoomed="true"] > *{align-self:stretch}'),
-)
-check(
-  'the picture wrapper fills the box',
-  diagCss.includes('.dsd-svg{width:100%;max-width:100%;display:flex;justify-content:center}'),
-)
-check(
-  'readable blocks do not stretch with the zoom',
-  diagCss.includes('max-width:720px') && diagCss.includes('.dsd-diags{margin:0 auto;'),
-)
-// PAN. The picture is laid out at real size in a scrollable box, so a drag moves
-// the SCROLL POSITION: no transform, nothing repositioned, and the wheel keeps
-// working. A picture that fits must not offer a grab cursor, and a wide diagram
-// at 100% must, because it overflows with no zoom at all.
-check(
-  'a drag pans the scroll position, not a transform',
-  /canvas\.scrollLeft = start\.left - \(event\.clientX - start\.x\)/.test(diagSource) &&
-    diagSource.includes('canvas.scrollTop = start.top - (event.clientY - start.y)'),
-)
-check('the drag captures the pointer', diagSource.includes('canvas.setPointerCapture(event.pointerId)'))
-check(
-  'the canvas is the pan surface',
-  diagCss.includes('.dsd-canvas[data-pannable="true"]{cursor:grab}') && diagCss.includes('.dsd-canvas[data-panning="true"]{cursor:grabbing'),
-)
-check(
-  'a picture that fits never offers a grab cursor',
-  diagSource.includes("'data-pannable': pannable ? 'true' : undefined") &&
-    diagSource.includes('canvas.scrollWidth > canvas.clientWidth + 1'),
-)
-check(
-  'the native drag of a picture cannot steal the pan',
-  diagSource.includes('draggable: false') && diagCss.includes('-webkit-user-drag:none'),
-)
-check(
-  'a zoom keeps the point the reader was looking at',
-  diagSource.includes('element.scrollLeft = anchor.x * element.scrollWidth - element.clientWidth / 2') &&
-    diagSource.includes('window.requestAnimationFrame(restore)'),
-)
-
-// EXPORT. Every format is saved to the Desktop of the machine running the
-// harness by the host route - the same deal the screenshot control makes, with
-// the client naming a format and never a path. The browser download survives
-// only as the fallback for a profile without that route.
-check('the export menu saves to the Desktop', diagSource.includes('Save to the Desktop') && diagSource.includes("'Save .' + format"))
-check(
-  'the export reports the absolute path the host wrote',
-  diagSource.includes("setStatus('saved to ' + (answer && answer.path ? answer.path : 'the Desktop'))"),
-)
-check('the browser download survives as a fallback', diagSource.includes("'Download .' + format + ' in the browser'"))
-
-// VERDICT LABELS. Four objective states, and an absent report is never read as a
-// picture: the pill draws what the host computed and falls back to the same four
-// answers rather than inventing an optimistic one.
-check('the pill draws the host verdict', diagSource.includes('entry.verification ? entry.verification : renderVerdictOf(entry)'))
-check('the client keeps a fallback verdict for an older host', /function renderVerdictOf\(entry\)/.test(diagSource))
-const fallbackVerdict = diagSource.slice(diagSource.indexOf('function renderVerdictOf'), diagSource.indexOf('function verdictTitle'))
-check('a missing report is never read as a picture', fallbackVerdict.includes("if (!report) return { state: 'pending'"))
-check(
-  'the fallback carries the same four answers',
-  fallbackVerdict.includes("state: 'stale'") && fallbackVerdict.includes("state: report.ok ? 'drawn' : 'failed'"),
-)
-check(
-  'a failed render is red, an absent verdict is neutral',
-  diagCss.includes('.dsd-pill[data-status="error"],.dsd-pill[data-status="failed"]') &&
-    diagCss.includes('.dsd-pill[data-status="unchecked"],.dsd-pill[data-status="pending"],.dsd-pill[data-status="stale"]'),
-)
-
-// LIBRARY. A diagram published to the shared store is the same diagram in every
-// conversation, and its address names no conversation - which is what makes one
-// citation work from anywhere. The client has to know all of that: a second list
-// in the store, a second address shape, and a scope on every request that names
-// a diagram.
-check(
-  'the library address opens without a session',
-  diagSource.includes('function addressFor(sessionId, diagramId, scope)') &&
-    diagSource.includes('if (scope === LIBRARY_SCOPE) return LIBRARY_PREFIX + encodeURIComponent(diagramId)'),
-)
-check(
-  'the address parser knows both shapes',
-  /if \(text\.startsWith\(LIBRARY_PREFIX\)\)/.test(diagSource) && diagSource.includes("scope: 'conversation', sessionId: decodeURIComponent"),
-)
-check(
-  'the store keeps the two halves apart',
-  diagSource.includes('libraryById') && diagSource.includes('store.library = Array.isArray(payload && payload.library)'),
-)
-check(
-  'an id with no scope resolves library-first, like the host',
-  /function entryNow\(sessionId, diagramId, scope\)[\s\S]{0,400}return store\.libraryById\.get\(diagramId\) \?\? store\.byId\.get\(diagramId\)/.test(diagSource),
-)
-check(
-  'the index shows both halves, library first',
-  diagSource.includes("'Library - every conversation sees these") &&
-    diagSource.includes("'This conversation'") &&
-    diagCss.includes('.dsd-listHead{'),
-)
-check(
-  'the scope travels with every request that names a diagram',
-  diagSource.includes('revision, scope, ...report') &&
-    diagSource.includes("'&scope=' +") &&
-    diagSource.includes('{ session: sessionId, id: diagramId, format, data, scope }') &&
-    diagSource.includes('scope,\n              recompile:') &&
-    diagSource.includes('scope: entry.scope'),
-)
-
 // ------------------------------------------------------------------ dsh-pdf
 const pdf = loadBundle('packages/dsh-pdf/lib/client.js', {})
 const pdfCssTag = pdf.document.head.children.filter((tag) => tag.dataset && tag.dataset.pluginCss === 'dsh-pdf/pdf.css').pop()
@@ -4276,10 +3640,8 @@ check(
     pdfSource.includes("'data-pdf-boundary': 'error'") &&
     pdfSource.includes('data-pdf-action\': \'boundary-retry\'') &&
     pdfSource.includes('const SafePdfBody = guardedPdfView(') &&
-    pdfSource.includes('const SafePdfIndexBody = guardedPdfView(') &&
     pdfSource.includes('const SafePdfToolCard = guardedPdfView(') &&
     pdfSource.includes('key: TYPE_ID, inject: () => ({}) }, SafePdfBody)') &&
-    pdfSource.includes('key: INDEX_ID, inject: () => ({}) }, SafePdfIndexBody)') &&
     pdfSource.includes('key: toolName }, SafePdfToolCard)'),
 )
 // The engine is never inlined: the harness reads every client bundle at boot,
@@ -4413,13 +3775,15 @@ check(
     pdfSource.includes("kind === 'wasmUrl' ? VENDOR_WASM") &&
     pdfSource.includes('wasmUrl: factoryUrl(VENDOR_WASM)'),
 )
+// The PDFs index tab was removed on request: only the reader for a *.pdf
+// address remains. Pin the absence of the page type and its JS.
 check(
-  'the index page reads the workspace route',
-  pdfSource.includes("API_ROOT + '/list'") &&
-    pdfSource.includes("data-pdf-index-row") &&
-    pdfSource.includes('Every PDF in this workspace'),
+  'the PDFs index tab and its JS are removed',
+  pdfSource.includes('dsh-pdf-index') === false &&
+    pdfSource.includes('data-pdf-index') === false &&
+    pdfSource.includes('PdfIndexBody') === false &&
+    pdfSource.includes('Every PDF in this workspace') === false,
 )
-check('the index is a page type with its own guide entry', pdfSource.includes("priority: 'builtin',") && pdfSource.includes('order: 50'))
 // Derived, not pinned: the marker is what the reader's toolbar draws, and the
 // generic pass at the end of this file already compares every bundle's constant
 // with its package.json - a literal here would only go stale on the next bump.
@@ -4441,10 +3805,7 @@ pdf.exports.apply({
   effect: (fn) => fn(),
   logger: { debug() {}, warn() {} },
 })
-check('pdf type registered', pdfTypes.length === 2 && pdfTypes[0].id + '/' + pdfTypes[0].kind, 'dsh-pdf/pdf')
-check('the index registers as a page type', pdfTypes[1].id + '/' + pdfTypes[1].kind + '/' + pdfTypes[1].priority, 'dsh-pdf-index/pdfs/builtin')
-check('the index claims no file address', pdfTypes[1].patterns === undefined, true)
-check('the index guide entry follows Diagrams', pdfTypes[1].guide.map((entry) => entry.order + ':' + entry.title()).join(','), '50:PDFs')
+check('pdf registers only its reader tab type', pdfTypes.length === 1 && pdfTypes[0].id + '/' + pdfTypes[0].kind, 'dsh-pdf/pdf')
 check('pdf claims only *.pdf', JSON.stringify(pdfTypes[0].patterns), '["*.pdf"]')
 check('pdf outranks the shipped preview band', pdfTypes[0].priority, 'extension')
 check(
@@ -4457,7 +3818,7 @@ check('pdf chip title is the file name', pdfTypes[0].title('dsh-resource://file/
 check(
   'pdf seats',
   Object.keys(pdfSeats).sort().join(','),
-  'sidebar.right.pane.tab#dsh-pdf,sidebar.right.pane.tab#dsh-pdf-index,sidebar.right.pane.tab.title#dsh-pdf,sidebar.right.pane.tab.title#dsh-pdf-index,tool.call.toolview#pdf_find,tool.call.toolview#pdf_info,tool.call.toolview#pdf_read,tool.call.toolview#pdf_render,tool.call.toolview#pdf_scan',
+  'sidebar.right.pane.tab#dsh-pdf,sidebar.right.pane.tab.title#dsh-pdf,tool.call.toolview#pdf_find,tool.call.toolview#pdf_info,tool.call.toolview#pdf_read,tool.call.toolview#pdf_render,tool.call.toolview#pdf_scan',
 )
 // alpha.2, the scanner: a page with no text layer must SAY so and offer the one
 // action that can change it, through the same route the pdf_scan tool drives.
@@ -4500,17 +3861,11 @@ check(
   renderToStaticMarkup(h(pdfSeats['sidebar.right.pane.tab.title#dsh-pdf'].component, { useTabInfo: () => ({ tab: pdfTab }) })),
   '<span class="dpf-title">report.pdf</span>',
 )
-// The index page: a page tab whose body reads the workspace. The effect cannot
-// run under static rendering, so what is checked here is that it renders its
-// own opening state and carries the address its guide entry opens.
-const PdfIndexBody = pdfSeats['sidebar.right.pane.tab#dsh-pdf-index'].component
-const pdfIndexMarkup = renderToStaticMarkup(h(PdfIndexBody, { sessionId: 's1' }))
-check('the index body renders its opening state', pdfIndexMarkup.includes('data-pdf-index="sidebar://pdfs"') && pdfIndexMarkup.includes('data-pdf-index-state="loading"'))
-check('the index offers a refresh and a page count', pdfIndexMarkup.includes('data-pdf-action="index-reload"') && pdfIndexMarkup.includes('data-pdf-action="index-count"'))
+// The PDFs index seat is gone; the only PDF page type is the file reader above.
 check(
-  'the index title seat draws the chip',
-  renderToStaticMarkup(h(pdfSeats['sidebar.right.pane.tab.title#dsh-pdf-index'].component, {})),
-  '<span class="dpf-title">PDFs</span>',
+  'no PDFs index seat is registered',
+  pdfSeats['sidebar.right.pane.tab#dsh-pdf-index'] === undefined &&
+    pdfSeats['sidebar.right.pane.tab.title#dsh-pdf-index'] === undefined,
 )
 const ToolCard = pdfSeats['tool.call.toolview#pdf_read'].component
 const settledBlock = {
