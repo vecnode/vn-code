@@ -48,6 +48,11 @@ const COMMS_RESULT_MAX_HEIGHT: f32 = 440.0;
 /// The origin line is reference metadata, not transcript content: keep it small
 /// and only show it inside the owning row's disclosure or on hover.
 const COMMS_ORIGIN_FONT_SIZE: f32 = 8.0;
+/// The Turn shelf is a bounded strip between the filters and the transcript.
+/// The newest row stays pinned to its bottom edge; older rows scroll above it.
+const COMMS_TURN_SHELF_HEIGHT: f32 = 124.0;
+const COMMS_TURN_ROW_HEIGHT: f32 = 30.0;
+const COMMS_TURN_ROW_GAP: f32 = 4.0;
 
 /// The native app's screens: Log and Setup stay modals on the Runtime screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1486,6 +1491,10 @@ impl PageState<'_> {
                     );
                 }
                 ui.separator();
+                if !summaries.is_empty() {
+                    show_turn_shelf(ui, &summaries, &mut comms_ui.hidden_work_turns, &palette);
+                    ui.separator();
+                }
                 ui.add_space(6.0);
 
                 let mut scroll_area = ScrollArea::vertical()
@@ -1523,28 +1532,14 @@ impl PageState<'_> {
                             previews,
                             preview_worker,
                         };
-                        let mut last_turn: Option<u64> = None;
                         for (index, entry, is_stream) in &visible_rows {
-                            if let Some(turn) = entry.turn {
-                                if last_turn != Some(turn) {
-                                    if let Some(summary) = summaries.get(&turn) {
-                                        show_turn_header(
-                                            ui,
-                                            turn,
-                                            summary,
-                                            &mut comms_ui.hidden_work_turns,
-                                            &palette,
-                                        );
-                                    }
-                                    last_turn = Some(turn);
-                                }
-                                if let Some(summary) = summaries.get(&turn)
-                                    && !summary.active
-                                    && comms_ui.hidden_work_turns.contains(&turn)
-                                    && entry.is_work_detail()
-                                {
-                                    continue;
-                                }
+                            if let Some(turn) = entry.turn
+                                && let Some(summary) = summaries.get(&turn)
+                                && !summary.active
+                                && comms_ui.hidden_work_turns.contains(&turn)
+                                && entry.is_work_detail()
+                            {
+                                continue;
                             }
                             show_comms_entry(
                                 ui,
@@ -2214,33 +2209,143 @@ fn turn_metrics(summary: &TurnSummary) -> String {
     parts.join(" · ")
 }
 
-fn show_turn_header(
+fn show_turn_shelf(
     ui: &mut Ui,
-    turn: u64,
-    summary: &TurnSummary,
+    summaries: &BTreeMap<u64, TurnSummary>,
     hidden_work: &mut BTreeSet<u64>,
     palette: &Palette,
 ) {
+    let count = summaries.len();
+    if count == 0 {
+        return;
+    }
+    let latest = summaries.keys().next_back().copied();
+    let row_count = count as f32;
+    let content_height =
+        row_count * COMMS_TURN_ROW_HEIGHT + (row_count - 1.0).max(0.0) * COMMS_TURN_ROW_GAP;
+    let top_space = (COMMS_TURN_SHELF_HEIGHT - content_height).max(0.0);
+    let signature = (latest, count);
+    let signature_id = ui.make_persistent_id("vn-code-comms-turn-shelf-signature");
+    let signature_changed =
+        ui.data(|data| data.get_temp::<(Option<u64>, usize)>(signature_id)) != Some(signature);
+    ui.data_mut(|data| data.insert_temp(signature_id, signature));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(7.0, 1.5);
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, COMMS_TURN_ROW_GAP);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("TURNS")
+                    .size(8.5)
+                    .strong()
+                    .color(palette.text_4),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{count} {} · newest pinned at the bottom",
+                        if count == 1 { "turn" } else { "turns" }
+                    ))
+                    .size(9.0)
+                    .color(palette.text_4),
+                );
+            });
+        });
+        let mut scroll_area = ScrollArea::vertical()
+            .id_salt("vn-code-comms-turns")
+            .max_height(COMMS_TURN_SHELF_HEIGHT)
+            .auto_shrink([false, false])
+            .stick_to_bottom(true);
+        if signature_changed {
+            scroll_area = scroll_area.animated(false);
+        }
+        let output = scroll_area.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if top_space > 0.0 {
+                ui.add_space(top_space);
+            }
+            let mut toggled = None;
+            for (&turn, summary) in summaries {
+                if show_turn_row(
+                    ui,
+                    turn,
+                    summary,
+                    Some(turn) == latest,
+                    hidden_work,
+                    palette,
+                ) {
+                    toggled = Some(turn);
+                }
+            }
+            if let Some(turn) = toggled {
+                if hidden_work.contains(&turn) {
+                    hidden_work.remove(&turn);
+                } else {
+                    hidden_work.insert(turn);
+                }
+            }
+            if signature_changed {
+                ui.scroll_to_cursor(Some(Align::BOTTOM));
+            }
+        });
+        if output.content_size.y > output.inner_rect.height() + 0.5 {
+            let fade = egui::Rect::from_min_size(
+                output.inner_rect.min,
+                egui::vec2(output.inner_rect.width(), 16.0),
+            );
+            ui.painter().add(egui::Shape::gradient_rect(
+                fade,
+                egui::Direction::TopDown,
+                [palette.surface, Color32::TRANSPARENT],
+            ));
+        }
+    });
+}
+
+fn show_turn_row(
+    ui: &mut Ui,
+    turn: u64,
+    summary: &TurnSummary,
+    is_latest: bool,
+    hidden_work: &BTreeSet<u64>,
+    palette: &Palette,
+) -> bool {
     let metrics = turn_metrics(summary);
+    let hidden = hidden_work.contains(&turn);
     let mut toggle_work = false;
+    let fill = if is_latest {
+        palette.accent_bg
+    } else {
+        palette.surface_2
+    };
+    let stroke = Stroke::new(
+        1.0,
+        if is_latest {
+            palette.accent_border
+        } else {
+            palette.border
+        },
+    );
     Frame::new()
-        .fill(palette.surface_2)
-        .stroke(Stroke::new(1.0, palette.border))
+        .fill(fill)
+        .stroke(stroke)
         .corner_radius(6)
-        .inner_margin(Margin::symmetric(9, 5))
+        .inner_margin(Margin::symmetric(9, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_min_height(COMMS_TURN_ROW_HEIGHT - 8.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
                     RichText::new(format!("Turn {turn}"))
-                        .size(11.5)
+                        .size(11.0)
                         .strong()
                         .color(palette.text),
                 );
                 if summary.active {
                     ui.label(
                         RichText::new("● live")
-                            .size(10.5)
+                            .size(9.5)
                             .strong()
                             .color(palette.accent),
                     );
@@ -2248,28 +2353,39 @@ fn show_turn_header(
                 if !metrics.is_empty() {
                     ui.label(
                         RichText::new(format!("· {metrics}"))
-                            .size(10.5)
+                            .size(9.5)
                             .color(palette.text_3),
                     );
                 }
-                if !summary.active {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let hidden = hidden_work.contains(&turn);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if is_latest {
+                        Frame::new()
+                            .fill(palette.accent_bg)
+                            .stroke(Stroke::new(1.0, palette.accent_border))
+                            .corner_radius(12.0)
+                            .inner_margin(Margin::symmetric(7, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("LATEST")
+                                        .size(8.0)
+                                        .strong()
+                                        .color(palette.accent),
+                                );
+                            });
+                    }
+                    if !summary.active {
                         let label = if hidden { "Show work" } else { "Hide work" };
-                        if ui.small_button(label).clicked() {
+                        let button = egui::Button::new(RichText::new(label).size(9.5))
+                            .small()
+                            .min_size(egui::vec2(0.0, 20.0));
+                        if ui.add(button).clicked() {
                             toggle_work = true;
                         }
-                    });
-                }
+                    }
+                });
             });
         });
-    if toggle_work {
-        if hidden_work.contains(&turn) {
-            hidden_work.remove(&turn);
-        } else {
-            hidden_work.insert(turn);
-        }
-    }
+    toggle_work
 }
 
 /// Draw one transcript row: chat text stays readable, while thinking and tool
@@ -2361,14 +2477,14 @@ fn show_user_row(
         ui.set_width(ui.available_width());
         let sender = ui.label(
             RichText::new(if queued { "You · queued" } else { "You" })
-                .size(10.5)
+                .size(9.0)
                 .strong()
                 .color(palette.accent),
         );
         let _ = sender.on_hover_text(entry_origin_text(entry, source));
         if !text.trim().is_empty() {
             ui.add(
-                Label::new(RichText::new(text).size(13.0).color(if queued {
+                Label::new(RichText::new(text).size(10.5).color(if queued {
                     palette.text_2
                 } else {
                     palette.text
@@ -3757,6 +3873,24 @@ mod tests {
             .find_map(|clipped| text_rect_in_shapes(&clipped.shape, needle))
     }
 
+    fn visible_text_rect_in_output(output: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+        output.shapes.iter().find_map(|clipped| {
+            let rect = text_rect_in_shapes(&clipped.shape, needle)?;
+            clipped.clip_rect.intersects(rect).then_some(rect)
+        })
+    }
+
+    fn visible_text_rects_in_output(output: &egui::FullOutput, needle: &str) -> Vec<egui::Rect> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| {
+                let rect = text_rect_in_shapes(&clipped.shape, needle)?;
+                clipped.clip_rect.intersects(rect).then_some(rect)
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_comms_frame(
         ctx: &egui::Context,
@@ -3798,6 +3932,124 @@ mod tests {
         });
         output.textures_delta.clear();
         output
+    }
+
+    struct CommsTestRig {
+        ctx: egui::Context,
+        worker: PreviewWorker,
+        web: WebState,
+        comms: CommsState,
+        live: LiveComms,
+        access: AccessState,
+        follow: CommsFollow,
+        ui_state: CommsUiState,
+        markdown: MarkdownCache,
+        previews: PreviewCache,
+        time: f64,
+    }
+
+    impl CommsTestRig {
+        fn new(entries: Vec<CommsEntry>) -> Self {
+            let ctx = egui::Context::default();
+            let worker = PreviewWorker::spawn(None, ctx.clone());
+            Self {
+                ctx,
+                worker,
+                web: WebState::default(),
+                comms: CommsState {
+                    loading: false,
+                    entries,
+                    session_id: Some("session-test".to_string()),
+                    workspace: Some("workspace-test".to_string()),
+                    error: None,
+                },
+                live: LiveComms::default(),
+                access: AccessState::default(),
+                follow: CommsFollow::default(),
+                ui_state: CommsUiState::default(),
+                markdown: MarkdownCache::default(),
+                previews: PreviewCache::default(),
+                time: 0.0,
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+            let output = draw_comms_frame(
+                &self.ctx,
+                self.time,
+                events,
+                &mut self.web,
+                &self.comms,
+                &self.live,
+                &self.access,
+                &mut self.follow,
+                &mut self.ui_state,
+                &mut self.markdown,
+                &mut self.previews,
+                &self.worker,
+            );
+            self.time += 0.05;
+            output
+        }
+
+        fn settle(&mut self) -> egui::FullOutput {
+            let mut output = self.frame(Vec::new());
+            for _ in 0..5 {
+                output = self.frame(Vec::new());
+            }
+            output
+        }
+    }
+
+    fn turn_fixture_entries(turns: u64, with_thinking: bool) -> Vec<CommsEntry> {
+        let mut entries = Vec::new();
+        for turn in 1..=turns {
+            entries.push(turned(
+                EntryKind::User {
+                    text: format!("prompt {turn}"),
+                    attachments: Vec::new(),
+                },
+                &format!("u{turn}"),
+                turn,
+                None,
+                turn * 1_000,
+                None,
+            ));
+            if with_thinking {
+                entries.push(turned(
+                    EntryKind::Thinking {
+                        text: format!("thought {turn}"),
+                    },
+                    &format!("t{turn}"),
+                    turn,
+                    Some(1),
+                    turn * 1_000 + 5,
+                    None,
+                ));
+            }
+            entries.push(turned(
+                EntryKind::Assistant {
+                    text: format!("answer {turn}"),
+                    attachments: Vec::new(),
+                },
+                &format!("a{turn}"),
+                turn,
+                Some(2),
+                turn * 1_000 + 10,
+                None,
+            ));
+            entries.push(turned(
+                EntryKind::TurnEnd {
+                    reason: "completed".to_string(),
+                },
+                &format!("e{turn}"),
+                turn,
+                None,
+                turn * 1_000 + 20,
+                None,
+            ));
+        }
+        entries
     }
 
     #[test]
@@ -3897,5 +4149,91 @@ mod tests {
             follow.at_bottom,
             "clicking Jump to latest should reach the bottom on the next frame"
         );
+    }
+
+    #[test]
+    fn turn_shelf_pins_latest_turn_above_the_transcript() {
+        let mut rig = CommsTestRig::new(turn_fixture_entries(6, false));
+        let output = rig.settle();
+        let header = visible_text_rect_in_output(&output, "TURNS");
+        assert!(header.is_some(), "the turn shelf should have a heading");
+        let Some(header) = header else {
+            return;
+        };
+        let older = visible_text_rect_in_output(&output, "Turn 5");
+        assert!(
+            older.is_some(),
+            "the previous turn should sit above the latest"
+        );
+        let Some(older) = older else {
+            return;
+        };
+        let latest = visible_text_rect_in_output(&output, "Turn 6");
+        assert!(latest.is_some(), "the latest turn should stay visible");
+        let Some(latest) = latest else {
+            return;
+        };
+        let transcript = visible_text_rect_in_output(&output, "You");
+        assert!(
+            transcript.is_some(),
+            "the transcript should begin below the turn shelf"
+        );
+        let Some(transcript) = transcript else {
+            return;
+        };
+
+        assert!(header.bottom() < older.top());
+        assert!(older.top() < latest.top());
+        assert!(latest.bottom() < transcript.top());
+        assert!(
+            visible_text_rect_in_output(&output, "Turn 1").is_none(),
+            "older turns scroll out while the latest stays pinned at the bottom"
+        );
+    }
+
+    #[test]
+    fn turn_shelf_hide_work_still_toggles_a_completed_turn() {
+        let mut rig = CommsTestRig::new(turn_fixture_entries(3, true));
+        let output = rig.settle();
+        let first_turn = visible_text_rect_in_output(&output, "Turn 1");
+        assert!(first_turn.is_some(), "all turns fit in the short shelf");
+        let Some(first_turn) = first_turn else {
+            return;
+        };
+        let latest_turn = visible_text_rect_in_output(&output, "Turn 3");
+        assert!(
+            latest_turn.is_some(),
+            "the latest turn fits in the short shelf"
+        );
+        let Some(latest_turn) = latest_turn else {
+            return;
+        };
+        assert!(first_turn.top() < latest_turn.top());
+
+        let mut buttons = visible_text_rects_in_output(&output, "Hide work");
+        buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        assert_eq!(buttons.len(), 3, "each completed turn has a work toggle");
+        let pos = buttons[0].center();
+        let _ = rig.frame(vec![egui::Event::PointerMoved(pos)]);
+        let _ = rig.frame(Vec::new());
+        let _ = rig.frame(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let mut events = vec![egui::Event::PointerMoved(pos)];
+        events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = rig.frame(events);
+        let output = rig.frame(Vec::new());
+
+        assert!(rig.ui_state.hidden_work_turns.contains(&1));
+        assert_eq!(visible_text_rects_in_output(&output, "Hide work").len(), 2);
+        assert_eq!(visible_text_rects_in_output(&output, "Show work").len(), 1);
     }
 }
