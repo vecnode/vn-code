@@ -40,6 +40,11 @@ use crate::web_worker::{Command as WebCommand, Event as WebEvent, WebWorker};
 /// Keep each in-memory diagnostic log bounded.
 const LOG_LIMIT: usize = 2_000;
 
+/// Expanded tool argument and result panes: the inner code area scrolls after
+/// this many points instead of growing the whole transcript.
+const COMMS_ARGUMENTS_MAX_HEIGHT: f32 = 600.0;
+const COMMS_RESULT_MAX_HEIGHT: f32 = 440.0;
+
 /// The native app's screens: Log and Setup stay modals on the Runtime screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pane {
@@ -1129,74 +1134,89 @@ impl PageState<'_> {
         } else {
             "No web session activity yet. Open a chat in the browser, then refresh."
         };
-        let footer = if live_active {
-            "Live attach · thinking and tool calls update as they stream. Read-only."
-        } else {
-            "Session log · thinking, tool calls and results from committed events. Read-only."
-        };
-        ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
-                actions.push(Action::RefreshComms);
-            }
-            if ui
-                .add_enabled(has_content, egui::Button::new("Copy all"))
-                .clicked()
-            {
-                ui.ctx()
-                    .copy_text(comms_transcript(entries, &stream_entries));
-            }
-            if loading || streaming {
-                ui.spinner();
-            }
-            ui.add(
-                Label::new(RichText::new(session_label).small().color(palette.text_3)).truncate(),
-            );
-        });
-        if let Some(error) = &error {
-            ui.label(RichText::new(error).color(palette.danger));
-        }
-        if let Some(error) = &live_error {
-            ui.label(
-                RichText::new(format!("Live attach unavailable: {error}"))
-                    .small()
-                    .color(palette.warn),
-            );
-        }
-        ui.separator();
-        ui.label(RichText::new(footer).small().color(palette.text_4));
-        ui.add_space(4.0);
-
         let follow = self.comms_follow.should_follow(has_content);
         let markdown_cache = &mut *self.markdown_cache;
-        let scroll_output = ScrollArea::vertical()
-            .id_salt("vn-code-comms-scroll")
-            .auto_shrink([false, false])
-            .stick_to_bottom(true)
+        let mut scroll_metrics = None;
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(10)
+            .inner_margin(Margin::same(14))
             .show(ui, |ui| {
-                if !has_content {
-                    ui.label(RichText::new(empty_text).color(palette.text_3));
-                } else {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    let mut row_ctx = RowContext {
-                        palette: &palette,
-                        source: &source,
-                        markdown_cache,
-                    };
-                    for (index, entry) in entries.iter().enumerate() {
-                        show_comms_entry(ui, index, entry, false, &mut row_ctx);
+                ui.set_min_size(ui.available_size());
+                ui.horizontal(|ui| {
+                    if ui.button("Refresh").clicked() {
+                        actions.push(Action::RefreshComms);
                     }
-                    let offset = entries.len();
-                    for (index, entry) in stream_entries.iter().enumerate() {
-                        show_comms_entry(ui, offset + index, entry, streaming, &mut row_ctx);
+                    if ui
+                        .add_enabled(has_content, egui::Button::new("Copy all"))
+                        .clicked()
+                    {
+                        ui.ctx()
+                            .copy_text(comms_transcript(entries, &stream_entries));
                     }
+                    if loading || streaming {
+                        ui.spinner();
+                    }
+                    ui.add(
+                        Label::new(RichText::new(session_label).small().color(palette.text_3))
+                            .truncate(),
+                    );
+                });
+                if let Some(error) = &error {
+                    ui.label(RichText::new(error).color(palette.danger));
                 }
-                if follow {
-                    ui.scroll_to_cursor(Some(Align::BOTTOM));
+                if let Some(error) = &live_error {
+                    ui.label(
+                        RichText::new(format!("Live attach unavailable: {error}"))
+                            .small()
+                            .color(palette.warn),
+                    );
                 }
+                ui.separator();
+                ui.add_space(6.0);
+
+                let scroll_output = ScrollArea::vertical()
+                    .id_salt("vn-code-comms-scroll")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        if !has_content {
+                            ui.label(RichText::new(empty_text).color(palette.text_3));
+                        } else {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let mut row_ctx = RowContext {
+                                palette: &palette,
+                                source: &source,
+                                markdown_cache,
+                            };
+                            for (index, entry) in entries.iter().enumerate() {
+                                show_comms_entry(ui, index, entry, false, &mut row_ctx);
+                            }
+                            let offset = entries.len();
+                            for (index, entry) in stream_entries.iter().enumerate() {
+                                show_comms_entry(
+                                    ui,
+                                    offset + index,
+                                    entry,
+                                    streaming,
+                                    &mut row_ctx,
+                                );
+                            }
+                        }
+                        if follow {
+                            ui.scroll_to_cursor(Some(Align::BOTTOM));
+                        }
+                    });
+                scroll_metrics = Some((
+                    scroll_output.content_size.y,
+                    scroll_output.inner_rect.height(),
+                    scroll_output.state.clamped_offset().y,
+                ));
             });
-        let max_scroll =
-            (scroll_output.content_size.y - scroll_output.inner_rect.height()).max(0.0);
-        let at_bottom = scroll_output.state.clamped_offset().y >= max_scroll - 2.0;
+        let (content_height, viewport_height, offset) = scroll_metrics.unwrap_or((0.0, 0.0, 0.0));
+        let max_scroll = (content_height - viewport_height).max(0.0);
+        let at_bottom = offset >= max_scroll - 2.0;
         self.comms_follow.mark_drawn(has_content);
         self.comms_follow
             .set_at_bottom(follow || !has_content || at_bottom);
@@ -2037,7 +2057,7 @@ fn show_tool_row(
                     ui,
                     ("vn-code-comms-args", state_key.as_str()),
                     &arguments,
-                    300.0,
+                    COMMS_ARGUMENTS_MAX_HEIGHT,
                     palette,
                     false,
                 );
@@ -2084,7 +2104,7 @@ fn show_tool_row(
                             ui,
                             ("vn-code-comms-result", state_key.as_str()),
                             text,
-                            220.0,
+                            COMMS_RESULT_MAX_HEIGHT,
                             palette,
                             result.is_error,
                         );

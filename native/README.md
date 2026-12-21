@@ -57,12 +57,15 @@ consumer for people who want a native control surface.
   their blocks update in place while a step streams,
   including the live `block-start`, `*-delta` and `block-end` chunks. Expanded
   state is keyed by the durable message or call id, so trimming old rows does
-  not move an open row onto a new message. **Refresh** and **Copy all** sit in
-  the Comms toolbar, and Copy all includes reasoning, arguments and results. The
-  transcript owns the page's scroll area: opening Comms or switching
-  conversations pins the bar to the last row; afterwards new content follows
-  only while the view is already at the bottom, so scrolling up keeps the
-  reader's anchor and returning to the bottom resumes following. When the
+  not move an open row onto a new message. Expanded **ARGUMENTS** and **RESULT**
+  code panes cap at 600 and 440 points with their own scroll areas. **Refresh**
+  and **Copy all** sit in the Comms toolbar, and Copy all includes reasoning,
+  arguments and results. The toolbar and transcript sit inside one bordered,
+  rounded panel that fills the available width and height below the page
+  heading. Opening Comms or switching conversations pins the transcript to its
+  last row; afterwards new content follows only while the view is already at the
+  bottom, so scrolling up keeps the reader's anchor and returning to the bottom
+  resumes following. When the
   harness is not running (or attach is unavailable) it falls back to reading the
   newest web session log for this checkout (`sessions/.../session.vN.jsonl.zstd`)
   on a worker thread and shows the committed thinking, tool calls and results
