@@ -5,7 +5,7 @@
 //! Comms screens plus the Log and Setup modals, and sends commands. The
 //! supervisor thread owns all async I/O and the harness process tree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
@@ -30,8 +30,8 @@ use vn_ui::modal;
 use vn_ui::theme::{self, Palette, palette};
 
 use crate::comms::{
-    Command as CommsCommand, CommsWorker, Entry as CommsEntry, Event as CommsEvent, LiveStream,
-    ToolCall, ToolState,
+    Attachment, AttachmentKind, Command as CommsCommand, CommsWorker, Entry as CommsEntry,
+    EntryKind, Event as CommsEvent, LiveStream, NoticeLevel, ToolCall, ToolState, Usage,
 };
 use crate::live_comms::{AttachWorker, Command as AttachCommand, Event as AttachEvent};
 use crate::look;
@@ -173,6 +173,8 @@ struct CommsFollow {
     scrolled_revision: u64,
     at_bottom: bool,
     pending_initial_pin: bool,
+    jump_requested: bool,
+    anchor_rows: usize,
 }
 
 impl Default for CommsFollow {
@@ -183,6 +185,8 @@ impl Default for CommsFollow {
             scrolled_revision: 0,
             at_bottom: true,
             pending_initial_pin: false,
+            jump_requested: false,
+            anchor_rows: 0,
         }
     }
 }
@@ -196,6 +200,7 @@ impl CommsFollow {
     /// A different conversation was selected, so its first content pins again.
     fn session_changed(&mut self) {
         self.pending_initial_pin = true;
+        self.jump_requested = false;
     }
 
     /// Whether this frame must pin the scroll area to its last row.
@@ -203,6 +208,7 @@ impl CommsFollow {
         has_content
             && (!self.visible_last_frame
                 || self.pending_initial_pin
+                || self.jump_requested
                 || (self.at_bottom && self.scrolled_revision != self.revision))
     }
 
@@ -212,18 +218,114 @@ impl CommsFollow {
         self.scrolled_revision = self.revision;
         if has_content {
             self.pending_initial_pin = false;
+            self.jump_requested = false;
         }
     }
 
-    /// Record whether the transcript's viewport ended at its last row.
-    fn set_at_bottom(&mut self, at_bottom: bool) {
+    /// Record the rendered row count and whether the viewport ended at the
+    /// last row. While at the bottom that count becomes the seen anchor; a new
+    /// row arriving after the reader scrolls away is therefore unseen.
+    fn observe_rows(&mut self, rows: usize, at_bottom: bool) {
+        if at_bottom {
+            self.anchor_rows = rows;
+        }
         self.at_bottom = at_bottom;
+    }
+
+    /// The Jump to latest button was pressed; the next frame pins the bottom.
+    fn request_jump(&mut self) {
+        self.jump_requested = true;
+    }
+
+    /// Rows that arrived after the reader left the bottom.
+    fn unseen_rows(&self, rows: usize) -> usize {
+        if self.at_bottom {
+            0
+        } else {
+            rows.saturating_sub(self.anchor_rows)
+        }
     }
 
     /// The person is on another screen; the next Comms render starts at the end.
     fn mark_hidden(&mut self) {
         self.visible_last_frame = false;
     }
+}
+
+/// The Comms toolbar's filter chips. Each one narrows the same read-only
+/// transcript; turn bookkeeping rows never count as matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CommsFilter {
+    #[default]
+    All,
+    Replies,
+    Think,
+    Tools,
+    Issues,
+}
+
+impl CommsFilter {
+    const ALL: [Self; 5] = [
+        Self::All,
+        Self::Replies,
+        Self::Think,
+        Self::Tools,
+        Self::Issues,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Replies => "Replies",
+            Self::Think => "Think",
+            Self::Tools => "Tools",
+            Self::Issues => "Issues",
+        }
+    }
+
+    fn accepts(self, entry: &CommsEntry) -> bool {
+        if !entry.is_row() {
+            return false;
+        }
+        match self {
+            Self::All => true,
+            Self::Replies => matches!(
+                entry.kind,
+                EntryKind::User { .. } | EntryKind::Assistant { .. } | EntryKind::Queued { .. }
+            ),
+            Self::Think => matches!(entry.kind, EntryKind::Thinking { .. }),
+            Self::Tools => matches!(entry.kind, EntryKind::Tool(_)),
+            Self::Issues => entry.is_issue(),
+        }
+    }
+}
+
+/// View-only state for the Comms page. It never feeds back into a session and
+/// is cleared for per-turn choices when the followed conversation changes.
+#[derive(Debug, Default)]
+struct CommsUiState {
+    search: String,
+    filter: CommsFilter,
+    hidden_work_turns: BTreeSet<u64>,
+}
+
+impl CommsUiState {
+    fn session_changed(&mut self) {
+        self.hidden_work_turns.clear();
+    }
+}
+
+/// Aggregated facts for one turn header. Built from the whole turn, not from
+/// the filtered view, so a search never changes the step or token count.
+#[derive(Debug, Default)]
+struct TurnSummary {
+    steps: BTreeSet<u64>,
+    usage: Usage,
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+    completed: bool,
+    active: bool,
+    rows: usize,
 }
 
 /// Parsed Markdown cached by transcript row, so a populated Comms screen does
@@ -310,6 +412,7 @@ pub(crate) struct App {
     live_comms: LiveComms,
     comms_follow: CommsFollow,
     comms_active: bool,
+    comms_ui: CommsUiState,
     markdown_cache: MarkdownCache,
     access: AccessState,
     access_active: bool,
@@ -347,6 +450,7 @@ impl App {
             live_comms: LiveComms::default(),
             comms_follow: CommsFollow::default(),
             comms_active: false,
+            comms_ui: CommsUiState::default(),
             markdown_cache: MarkdownCache::default(),
             access: AccessState::default(),
             access_active: false,
@@ -423,6 +527,7 @@ impl App {
                 self.live_comms.error = None;
                 self.markdown_cache.clear();
                 self.comms_follow.session_changed();
+                self.comms_ui.session_changed();
                 content_changed = true;
             }
             AttachEvent::Frame { frame } => {
@@ -486,6 +591,7 @@ impl App {
                 self.markdown_cache.clear();
                 if switched {
                     self.comms_follow.session_changed();
+                    self.comms_ui.session_changed();
                 }
                 self.comms_follow.content_changed();
             }
@@ -725,6 +831,7 @@ impl App {
             live_comms: &self.live_comms,
             access: &self.access,
             comms_follow: &mut self.comms_follow,
+            comms_ui: &mut self.comms_ui,
             markdown_cache: &mut self.markdown_cache,
         };
         let output: FrameOutput<Pane, Action> = self
@@ -964,11 +1071,15 @@ fn apply_attach_frame(live: &mut LiveComms, frame: serde_json::Value) {
                     }
                 }
             }
-            if let Some(stream) = frame
-                .pointer("/assistantStream/activeAttempt/stream")
-                .and_then(serde_json::Value::as_array)
+            if let Some(active) = frame.pointer("/assistantStream/activeAttempt")
+                && let Some(stream) = active.get("stream").and_then(serde_json::Value::as_array)
             {
-                live.stream.apply_baseline(stream);
+                live.stream.apply_baseline(
+                    stream,
+                    active.get("turn").and_then(serde_json::Value::as_u64),
+                    active.get("step").and_then(serde_json::Value::as_u64),
+                    active.get("time").and_then(serde_json::Value::as_u64),
+                );
             }
         }
         Some("event") => {
@@ -985,7 +1096,11 @@ fn apply_attach_frame(live: &mut LiveComms, frame: serde_json::Value) {
         Some("assistant-stream") => {
             if let Some(stream_frame) = frame.get("frame") {
                 match stream_frame.get("type").and_then(serde_json::Value::as_str) {
-                    Some("start") => live.stream.start(),
+                    Some("start") => live.stream.start(
+                        stream_frame.get("turn").and_then(serde_json::Value::as_u64),
+                        stream_frame.get("step").and_then(serde_json::Value::as_u64),
+                        stream_frame.get("time").and_then(serde_json::Value::as_u64),
+                    ),
                     Some("chunk") => {
                         if let Some(chunk) = stream_frame.get("chunk") {
                             live.stream.apply_chunk(chunk);
@@ -1018,6 +1133,7 @@ struct PageState<'a> {
     live_comms: &'a LiveComms,
     access: &'a AccessState,
     comms_follow: &'a mut CommsFollow,
+    comms_ui: &'a mut CommsUiState,
     markdown_cache: &'a mut MarkdownCache,
 }
 
@@ -1080,7 +1196,10 @@ impl PageState<'_> {
             Vec::new()
         };
         let streaming = live_active && live.stream.is_active();
-        let has_content = !entries.is_empty() || !stream_entries.is_empty();
+        let has_content = entries
+            .iter()
+            .chain(stream_entries.iter())
+            .any(CommsEntry::is_row);
         let session_id = if live_active {
             live.session_id.as_deref()
         } else {
@@ -1134,9 +1253,54 @@ impl PageState<'_> {
         } else {
             "No web session activity yet. Open a chat in the browser, then refresh."
         };
+
+        // Ctrl+F focuses the transcript search wherever the reader's focus was.
+        let search_id = ui.make_persistent_id("vn-code-comms-search");
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            ui.memory_mut(|memory| memory.request_focus(search_id));
+        }
+
+        let query = self.comms_ui.search.trim().to_lowercase();
+        let filter = self.comms_ui.filter;
+        let filtering = !query.is_empty() || filter != CommsFilter::All;
+        let visible_rows: Vec<(usize, &CommsEntry, bool)> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (index, entry, false))
+            .chain(
+                stream_entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| (entries.len() + index, entry, true)),
+            )
+            .filter(|(_, entry, _)| {
+                filter.accepts(entry) && (query.is_empty() || entry_matches_query(entry, &query))
+            })
+            .collect();
+        let summaries = summarize_turns(entries, &stream_entries);
+        let rendered_row_count = visible_rows
+            .iter()
+            .filter(|(_, entry, _)| {
+                entry.turn.is_none_or(|turn| {
+                    !(summaries
+                        .get(&turn)
+                        .is_some_and(|summary| summary.completed)
+                        && self.comms_ui.hidden_work_turns.contains(&turn)
+                        && entry.is_work_detail())
+                })
+            })
+            .count();
+        let total_rows = entries
+            .iter()
+            .chain(stream_entries.iter())
+            .filter(|entry| entry.is_row())
+            .count();
         let follow = self.comms_follow.should_follow(has_content);
+        let unseen = self.comms_follow.unseen_rows(rendered_row_count);
+        let comms_ui = &mut *self.comms_ui;
         let markdown_cache = &mut *self.markdown_cache;
         let mut scroll_metrics = None;
+        let mut jump_clicked = false;
         Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
@@ -1159,9 +1323,47 @@ impl PageState<'_> {
                         ui.spinner();
                     }
                     ui.add(
-                        Label::new(RichText::new(session_label).small().color(palette.text_3))
+                        Label::new(RichText::new(&session_label).small().color(palette.text_3))
                             .truncate(),
                     );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut comms_ui.search)
+                                .id(search_id)
+                                .desired_width(210.0)
+                                .hint_text("Search transcript…"),
+                        );
+                        if !comms_ui.search.is_empty()
+                            && ui.small_button("×").on_hover_text("Clear search").clicked()
+                        {
+                            comms_ui.search.clear();
+                        }
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for option in CommsFilter::ALL {
+                        if ui
+                            .selectable_label(
+                                comms_ui.filter == option,
+                                RichText::new(option.label()).size(11.5),
+                            )
+                            .clicked()
+                        {
+                            comms_ui.filter = option;
+                        }
+                    }
+                    if filtering {
+                        ui.label(
+                            RichText::new(format!("· {} of {total_rows} rows", visible_rows.len()))
+                                .size(10.5)
+                                .color(palette.text_4),
+                        );
+                        if ui.small_button("Clear filters").clicked() {
+                            comms_ui.search.clear();
+                            comms_ui.filter = CommsFilter::All;
+                        }
+                    }
                 });
                 if let Some(error) = &error {
                     ui.label(RichText::new(error).color(palette.danger));
@@ -1183,6 +1385,19 @@ impl PageState<'_> {
                     .show(ui, |ui| {
                         if !has_content {
                             ui.label(RichText::new(empty_text).color(palette.text_3));
+                        } else if visible_rows.is_empty() {
+                            ui.label(
+                                RichText::new(if query.is_empty() {
+                                    "No rows match this filter."
+                                } else {
+                                    "No rows match this search."
+                                })
+                                .color(palette.text_3),
+                            );
+                            if ui.small_button("Clear filters").clicked() {
+                                comms_ui.search.clear();
+                                comms_ui.filter = CommsFilter::All;
+                            }
                         } else {
                             ui.spacing_mut().item_spacing.y = 4.0;
                             let mut row_ctx = RowContext {
@@ -1190,16 +1405,34 @@ impl PageState<'_> {
                                 source: &source,
                                 markdown_cache,
                             };
-                            for (index, entry) in entries.iter().enumerate() {
-                                show_comms_entry(ui, index, entry, false, &mut row_ctx);
-                            }
-                            let offset = entries.len();
-                            for (index, entry) in stream_entries.iter().enumerate() {
+                            let mut last_turn: Option<u64> = None;
+                            for (index, entry, is_stream) in &visible_rows {
+                                if let Some(turn) = entry.turn {
+                                    if last_turn != Some(turn) {
+                                        if let Some(summary) = summaries.get(&turn) {
+                                            show_turn_header(
+                                                ui,
+                                                turn,
+                                                summary,
+                                                &mut comms_ui.hidden_work_turns,
+                                                &palette,
+                                            );
+                                        }
+                                        last_turn = Some(turn);
+                                    }
+                                    if let Some(summary) = summaries.get(&turn)
+                                        && summary.completed
+                                        && comms_ui.hidden_work_turns.contains(&turn)
+                                        && entry.is_work_detail()
+                                    {
+                                        continue;
+                                    }
+                                }
                                 show_comms_entry(
                                     ui,
-                                    offset + index,
+                                    *index,
                                     entry,
-                                    streaming,
+                                    *is_stream && streaming,
                                     &mut row_ctx,
                                 );
                             }
@@ -1208,21 +1441,56 @@ impl PageState<'_> {
                             ui.scroll_to_cursor(Some(Align::BOTTOM));
                         }
                     });
-                scroll_metrics = Some((
-                    scroll_output.content_size.y,
-                    scroll_output.inner_rect.height(),
-                    scroll_output.state.clamped_offset().y,
-                ));
+                let content_height = scroll_output.content_size.y;
+                let viewport_height = scroll_output.inner_rect.height();
+                let offset = scroll_output.state.clamped_offset().y;
+                let max_scroll = (content_height - viewport_height).max(0.0);
+                let at_bottom_now = offset >= max_scroll - 2.0;
+                scroll_metrics = Some((content_height, viewport_height, offset, at_bottom_now));
+
+                if at_bottom_now || visible_rows.is_empty() {
+                    return;
+                }
+                let label = if unseen > 0 {
+                    format!("↓ {unseen} new below · Jump to latest")
+                } else {
+                    "↓ Jump to latest".to_string()
+                };
+                let pos = egui::pos2(
+                    (scroll_output.inner_rect.right() - 230.0)
+                        .max(scroll_output.inner_rect.left() + 8.0),
+                    scroll_output.inner_rect.bottom() - 42.0,
+                );
+                egui::Area::new(ui.make_persistent_id("vn-code-comms-jump-latest"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(pos)
+                    .show(ui.ctx(), |ui| {
+                        let button = egui::Button::new(
+                            RichText::new(&label)
+                                .size(11.0)
+                                .strong()
+                                .color(palette.accent),
+                        )
+                        .fill(palette.surface)
+                        .stroke(Stroke::new(1.0, palette.border))
+                        .corner_radius(16.0);
+                        if ui.add(button).clicked() {
+                            jump_clicked = true;
+                        }
+                    });
             });
-        let (content_height, viewport_height, offset) = scroll_metrics.unwrap_or((0.0, 0.0, 0.0));
-        let max_scroll = (content_height - viewport_height).max(0.0);
-        let at_bottom = offset >= max_scroll - 2.0;
+        let (content_height, viewport_height, offset, at_bottom) =
+            scroll_metrics.unwrap_or((0.0, 0.0, 0.0, true));
+        let _ = (content_height, viewport_height, offset);
+        if jump_clicked {
+            self.comms_follow.request_jump();
+            ui.ctx().request_repaint();
+        }
         self.comms_follow.mark_drawn(has_content);
         self.comms_follow
-            .set_at_bottom(follow || !has_content || at_bottom);
+            .observe_rows(rendered_row_count, follow || !has_content || at_bottom);
         actions
     }
-
     fn access_page(&mut self, ui: &mut Ui) -> Vec<Action> {
         let palette = palette(ui.ctx());
         let repo = self
@@ -1725,6 +1993,159 @@ struct RowContext<'a, 's> {
     markdown_cache: &'a mut MarkdownCache,
 }
 
+fn summarize_turns(
+    entries: &[CommsEntry],
+    stream_entries: &[CommsEntry],
+) -> BTreeMap<u64, TurnSummary> {
+    let mut summaries: BTreeMap<u64, TurnSummary> = BTreeMap::new();
+    for entry in entries.iter().chain(stream_entries) {
+        let Some(turn) = entry.turn else {
+            continue;
+        };
+        let summary = summaries.entry(turn).or_default();
+        if entry.is_row() {
+            summary.rows += 1;
+        }
+        if let Some(step) = entry.step {
+            summary.steps.insert(step);
+        }
+        if let Some(usage) = entry.usage {
+            summary.usage.add(&usage);
+        }
+        if let Some(time) = entry.time_ms {
+            summary.start_ms = Some(summary.start_ms.map_or(time, |start| start.min(time)));
+            summary.end_ms = Some(summary.end_ms.map_or(time, |end| end.max(time)));
+        }
+        if matches!(entry.kind, EntryKind::TurnEnd { .. }) {
+            summary.completed = true;
+        }
+    }
+    let latest = summaries
+        .iter()
+        .filter(|(_, summary)| summary.rows > 0)
+        .map(|(turn, _)| *turn)
+        .max();
+    for (turn, summary) in &mut summaries {
+        summary.active = Some(*turn) == latest && !summary.completed;
+    }
+    summaries.retain(|_, summary| summary.rows > 0);
+    summaries
+}
+
+fn entry_matches_query(entry: &CommsEntry, query: &str) -> bool {
+    let haystack = format!(
+        "{}\n{}\n{}",
+        entry.kind_label(),
+        entry.id,
+        comms_entry_transcript(entry)
+    );
+    haystack.to_lowercase().contains(query)
+}
+
+fn format_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}k", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn format_duration(ms: u64) -> String {
+    if ms >= 60_000 {
+        format!("{}m {:02}s", ms / 60_000, (ms % 60_000) / 1_000)
+    } else if ms >= 1_000 {
+        format!("{:.1}s", ms as f64 / 1_000.0)
+    } else {
+        format!("{ms}ms")
+    }
+}
+
+fn turn_metrics(summary: &TurnSummary) -> String {
+    let mut parts = Vec::new();
+    let steps = summary.steps.len();
+    if steps > 0 {
+        parts.push(format!(
+            "{steps} {}",
+            if steps == 1 { "step" } else { "steps" }
+        ));
+    }
+    let tokens = summary.usage.total();
+    if tokens > 0 {
+        parts.push(format!("{} tok", format_tokens(tokens)));
+    }
+    if let Some(cache) = summary.usage.cache_hit_percent()
+        && summary.usage.cache_read_tokens > 0
+    {
+        parts.push(format!("{cache}% cache"));
+    }
+    if let (Some(start), Some(end)) = (summary.start_ms, summary.end_ms)
+        && summary.completed
+    {
+        parts.push(format_duration(end.saturating_sub(start)));
+    }
+    parts.join(" · ")
+}
+
+fn show_turn_header(
+    ui: &mut Ui,
+    turn: u64,
+    summary: &TurnSummary,
+    hidden_work: &mut BTreeSet<u64>,
+    palette: &Palette,
+) {
+    let metrics = turn_metrics(summary);
+    let mut toggle_work = false;
+    Frame::new()
+        .fill(palette.surface_2)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(9, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Turn {turn}"))
+                        .size(11.5)
+                        .strong()
+                        .color(palette.text),
+                );
+                if summary.active {
+                    ui.label(
+                        RichText::new("● live")
+                            .size(10.5)
+                            .strong()
+                            .color(palette.accent),
+                    );
+                }
+                if !metrics.is_empty() {
+                    ui.label(
+                        RichText::new(format!("· {metrics}"))
+                            .size(10.5)
+                            .color(palette.text_3),
+                    );
+                }
+                if summary.completed {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let hidden = hidden_work.contains(&turn);
+                        let label = if hidden { "Show work" } else { "Hide work" };
+                        if ui.small_button(label).clicked() {
+                            toggle_work = true;
+                        }
+                    });
+                }
+            });
+        });
+    if toggle_work {
+        if hidden_work.contains(&turn) {
+            hidden_work.remove(&turn);
+        } else {
+            hidden_work.insert(turn);
+        }
+    }
+}
+
 /// Draw one transcript row: chat text stays readable, while thinking and tool
 /// calls are disclosure rows that open their complete content on click.
 fn show_comms_entry(
@@ -1736,37 +2157,28 @@ fn show_comms_entry(
 ) {
     let palette = ctx.palette;
     let source = ctx.source;
-    match entry {
-        CommsEntry::User { text, .. } => {
-            Frame::new()
-                .fill(palette.accent_bg)
-                .corner_radius(8)
-                .inner_margin(Margin::symmetric(12, 9))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new("You")
-                            .size(10.5)
-                            .strong()
-                            .color(palette.accent),
-                    );
-                    ui.add(
-                        Label::new(RichText::new(text).size(13.0).color(palette.text))
-                            .wrap()
-                            .selectable(true),
-                    );
-                });
+    match &entry.kind {
+        EntryKind::User { text, attachments } => {
+            show_user_row(ui, entry, text, attachments, false, ctx);
             show_entry_origin(ui, entry, source, palette);
         }
-        CommsEntry::Assistant { text, .. } => {
-            show_assistant_row(ui, index, entry, text, streaming, ctx);
+        EntryKind::Assistant { text, attachments } => {
+            show_assistant_row(ui, index, entry, text, attachments, streaming, ctx);
         }
-        CommsEntry::Thinking { text, .. } => {
+        EntryKind::Thinking { text } => {
             show_thinking_row(ui, index, entry, text, streaming, ctx);
         }
-        CommsEntry::Tool(call) => {
+        EntryKind::Tool(call) => {
             show_tool_row(ui, index, entry, call, streaming, ctx);
         }
+        EntryKind::Notice(notice) => {
+            show_notice_row(ui, index, entry, notice, ctx);
+        }
+        EntryKind::Queued { text, attachments } => {
+            show_user_row(ui, entry, text, attachments, true, ctx);
+            show_entry_origin(ui, entry, source, palette);
+        }
+        EntryKind::TurnStart | EntryKind::TurnEnd { .. } => {}
     }
 }
 
@@ -1796,11 +2208,245 @@ fn show_entry_origin(
     );
 }
 
+fn show_user_row(
+    ui: &mut Ui,
+    _entry: &CommsEntry,
+    text: &str,
+    attachments: &[Attachment],
+    queued: bool,
+    ctx: &mut RowContext<'_, '_>,
+) {
+    let palette = ctx.palette;
+    let mut frame = Frame::new()
+        .fill(if queued {
+            palette.surface_2
+        } else {
+            palette.accent_bg
+        })
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(12, 9));
+    if queued {
+        frame = frame.stroke(Stroke::new(1.0, palette.border));
+    }
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(
+            RichText::new(if queued { "You · queued" } else { "You" })
+                .size(10.5)
+                .strong()
+                .color(palette.accent),
+        );
+        if !text.trim().is_empty() {
+            ui.add(
+                Label::new(RichText::new(text).size(13.0).color(if queued {
+                    palette.text_2
+                } else {
+                    palette.text
+                }))
+                .wrap()
+                .selectable(true),
+            );
+        }
+        if !attachments.is_empty() {
+            ui.add_space(5.0);
+            show_attachments(ui, attachments, palette);
+        }
+    });
+}
+
+fn show_attachments(ui: &mut Ui, attachments: &[Attachment], palette: &Palette) {
+    ui.horizontal_wrapped(|ui| {
+        for attachment in attachments {
+            let (icon, name) = match attachment.kind {
+                AttachmentKind::Image => (Icon::Eye, attachment.name.as_str()),
+                AttachmentKind::File => (Icon::Document, attachment.name.as_str()),
+            };
+            let detail = attachment_detail(attachment);
+            let chip = Frame::new()
+                .fill(palette.surface_3)
+                .stroke(Stroke::new(1.0, palette.border))
+                .corner_radius(5)
+                .inner_margin(Margin::symmetric(7, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        trace_icon(ui, icon, palette.text_3);
+                        ui.label(
+                            RichText::new(comms_preview(name, 44))
+                                .size(11.0)
+                                .color(palette.text_2),
+                        );
+                        if !detail.is_empty() {
+                            ui.label(
+                                RichText::new(format!("· {detail}"))
+                                    .size(10.5)
+                                    .color(palette.text_4),
+                            );
+                        }
+                    });
+                });
+            chip.response.on_hover_text(format!(
+                "{}\n{}",
+                attachment.name,
+                if detail.is_empty() {
+                    attachment_kind_label(attachment.kind)
+                } else {
+                    detail.as_str()
+                }
+            ));
+        }
+    });
+}
+
+fn attachment_summary(attachments: &[Attachment]) -> String {
+    attachments
+        .iter()
+        .map(|attachment| attachment.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn attachment_kind_label(kind: AttachmentKind) -> &'static str {
+    match kind {
+        AttachmentKind::Image => "Image",
+        AttachmentKind::File => "File",
+    }
+}
+
+fn attachment_detail(attachment: &Attachment) -> String {
+    let mut parts = Vec::new();
+    if let (Some(width), Some(height)) = (attachment.width, attachment.height) {
+        parts.push(format!("{width}×{height}"));
+    }
+    if let Some(bytes) = attachment.bytes {
+        parts.push(format_bytes(bytes));
+    }
+    if parts.is_empty()
+        && let Some(media_type) = &attachment.media_type
+    {
+        parts.push(media_type.clone());
+    }
+    parts.join(" · ")
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1_024 {
+        format!("{:.0} KB", bytes as f64 / 1_024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn notice_colors(notice: &crate::comms::Notice, palette: &Palette) -> (Color32, Icon) {
+    let icon = if notice.title.starts_with("Retry") {
+        Icon::Refresh
+    } else if notice.title.starts_with("Compaction") {
+        Icon::Document
+    } else if notice.title.starts_with("Command") {
+        Icon::Code
+    } else if notice.title.starts_with("Approval") {
+        Icon::Shield
+    } else if notice.title.starts_with("Subagent") {
+        Icon::Network
+    } else {
+        match notice.level {
+            NoticeLevel::Info => Icon::Info,
+            NoticeLevel::Warning | NoticeLevel::Error => Icon::Alert,
+        }
+    };
+    let color = match notice.level {
+        NoticeLevel::Info => palette.accent,
+        NoticeLevel::Warning => palette.warn,
+        NoticeLevel::Error => palette.danger,
+    };
+    (color, icon)
+}
+
+fn show_notice_row(
+    ui: &mut Ui,
+    index: usize,
+    entry: &CommsEntry,
+    notice: &crate::comms::Notice,
+    ctx: &mut RowContext<'_, '_>,
+) {
+    let palette = ctx.palette;
+    let state_key = if entry.id().is_empty() {
+        format!("row-{index}")
+    } else {
+        entry.id().to_string()
+    };
+    let id = ui.make_persistent_id(("vn-code-comms-notice", state_key));
+    let mut collapse = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let mut toggle = false;
+    let (color, icon) = notice_colors(notice, palette);
+    let has_detail = !notice.detail.trim().is_empty();
+    let preview = comms_preview(&notice.detail.lines().collect::<Vec<_>>().join(" "), 72);
+    let header = ui.horizontal(|ui| {
+        if has_detail {
+            let _ = collapse.show_toggle_button(ui, paint_default_icon);
+        } else {
+            ui.add_space(18.0);
+        }
+        trace_icon(ui, icon, color);
+        toggle |= ui
+            .add(
+                Label::new(
+                    RichText::new(&notice.title)
+                        .size(11.5)
+                        .strong()
+                        .color(color),
+                )
+                .sense(Sense::click()),
+            )
+            .clicked();
+        if !preview.is_empty() {
+            toggle |= ui
+                .add(
+                    Label::new(
+                        RichText::new(format!("· {preview}"))
+                            .size(11.0)
+                            .color(palette.text_3),
+                    )
+                    .truncate()
+                    .sense(Sense::click()),
+                )
+                .clicked();
+        }
+    });
+    if toggle && has_detail {
+        collapse.toggle(ui);
+    }
+    show_entry_origin(ui, entry, ctx.source, palette);
+    if has_detail {
+        collapse.show_body_indented(&header.response, ui, |ui| {
+            Frame::new()
+                .fill(palette.surface_2)
+                .stroke(Stroke::new(1.0, palette.border))
+                .corner_radius(6)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        Label::new(
+                            RichText::new(&notice.detail)
+                                .size(11.5)
+                                .color(palette.text_2),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                });
+        });
+    }
+}
+
 fn show_assistant_row(
     ui: &mut Ui,
     index: usize,
     entry: &CommsEntry,
     text: &str,
+    attachments: &[Attachment],
     streaming: bool,
     ctx: &mut RowContext<'_, '_>,
 ) {
@@ -1816,7 +2462,11 @@ fn show_assistant_row(
     let mut toggle = false;
     let lines = line_count(text);
     let blocks = ctx.markdown_cache.blocks(index, text);
-    let preview = comms_preview(&markdown::plain_text(blocks.as_slice()), 64);
+    let preview = if text.trim().is_empty() {
+        comms_preview(&attachment_summary(attachments), 64)
+    } else {
+        comms_preview(&markdown::plain_text(blocks.as_slice()), 64)
+    };
     let line_label = format!("· {lines} {}", if lines == 1 { "line" } else { "lines" });
     let header = ui.horizontal(|ui| {
         let _ = collapse.show_toggle_button(ui, paint_default_icon);
@@ -1864,7 +2514,15 @@ fn show_assistant_row(
             .inner_margin(Margin::symmetric(12, 9))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                markdown::document(ui, blocks.as_slice());
+                if !text.trim().is_empty() {
+                    markdown::document(ui, blocks.as_slice());
+                }
+                if !attachments.is_empty() {
+                    if !text.trim().is_empty() {
+                        ui.add_space(6.0);
+                    }
+                    show_attachments(ui, attachments, palette);
+                }
             });
     });
 }
@@ -2242,17 +2900,41 @@ fn comms_transcript(entries: &[CommsEntry], stream_entries: &[CommsEntry]) -> St
     entries
         .iter()
         .chain(stream_entries.iter())
+        .filter(|entry| entry.is_row())
         .map(comms_entry_transcript)
+        .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
 }
 
 fn comms_entry_transcript(entry: &CommsEntry) -> String {
-    match entry {
-        CommsEntry::User { text, .. } => format!("YOU:\n{text}"),
-        CommsEntry::Assistant { text, .. } => format!("ASSISTANT:\n{text}"),
-        CommsEntry::Thinking { text, .. } => format!("THINK:\n{text}"),
-        CommsEntry::Tool(call) => {
+    match &entry.kind {
+        EntryKind::User { text, attachments } => {
+            format!("YOU:\n{text}{}", attachment_transcript(attachments))
+        }
+        EntryKind::Queued { text, attachments } => {
+            format!(
+                "YOU (queued):\n{text}{}",
+                attachment_transcript(attachments)
+            )
+        }
+        EntryKind::Assistant { text, attachments } => {
+            format!("ASSISTANT:\n{text}{}", attachment_transcript(attachments))
+        }
+        EntryKind::Thinking { text } => format!("THINK:\n{text}"),
+        EntryKind::Notice(notice) => {
+            let level = match notice.level {
+                NoticeLevel::Info => "info",
+                NoticeLevel::Warning => "warning",
+                NoticeLevel::Error => "error",
+            };
+            if notice.detail.trim().is_empty() {
+                format!("NOTICE · {level}\n{}", notice.title)
+            } else {
+                format!("NOTICE · {level}\n{}\n{}", notice.title, notice.detail)
+            }
+        }
+        EntryKind::Tool(call) => {
             let name = if call.name.trim().is_empty() {
                 "tool"
             } else {
@@ -2271,7 +2953,35 @@ fn comms_entry_transcript(entry: &CommsEntry) -> String {
             }
             text
         }
+        EntryKind::TurnStart | EntryKind::TurnEnd { .. } => String::new(),
     }
+}
+
+fn attachment_transcript(attachments: &[Attachment]) -> String {
+    if attachments.is_empty() {
+        return String::new();
+    }
+    let lines = attachments
+        .iter()
+        .map(|attachment| {
+            let detail = attachment_detail(attachment);
+            if detail.is_empty() {
+                format!(
+                    "- {} ({})",
+                    attachment.name,
+                    attachment_kind_label(attachment.kind)
+                )
+            } else {
+                format!(
+                    "- {} ({}, {detail})",
+                    attachment.name,
+                    attachment_kind_label(attachment.kind)
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("\nATTACHMENTS\n{lines}")
 }
 
 fn web_phase_state(phase: WebPhase, palette: &Palette) -> (String, Color32) {
@@ -2381,6 +3091,17 @@ fn code_text(code: Option<i32>) -> String {
 mod tests {
     use super::*;
 
+    fn row(kind: EntryKind, id: &str) -> CommsEntry {
+        CommsEntry {
+            kind,
+            id: id.to_string(),
+            turn: None,
+            step: None,
+            time_ms: None,
+            usage: None,
+        }
+    }
+
     #[test]
     fn the_rail_is_runtime_comms_access_in_order() {
         assert_eq!(Pane::ALL, &[Pane::Runtime, Pane::Comms, Pane::Access]);
@@ -2406,6 +3127,7 @@ mod tests {
             "the first opening pins the tail"
         );
         follow.mark_drawn(true);
+        follow.observe_rows(10, true);
         assert!(
             !follow.should_follow(true),
             "nothing changed after the tail was pinned"
@@ -2417,20 +3139,40 @@ mod tests {
             "a new message follows while the view is at the bottom"
         );
         follow.mark_drawn(true);
-        follow.set_at_bottom(false);
+        follow.observe_rows(11, true);
+        follow.observe_rows(11, false);
         follow.content_changed();
         assert!(
             !follow.should_follow(true),
             "a scrolled-up reader keeps their anchor"
         );
+        assert_eq!(
+            follow.unseen_rows(14),
+            3,
+            "rows arriving while scrolled away are counted as unseen"
+        );
         follow.mark_drawn(true);
-        follow.set_at_bottom(true);
+        follow.observe_rows(14, true);
         follow.content_changed();
         assert!(
             follow.should_follow(true),
             "returning to the bottom resumes tail-follow"
         );
         follow.mark_drawn(true);
+        follow.observe_rows(15, true);
+
+        follow.observe_rows(15, false);
+        follow.request_jump();
+        assert!(
+            follow.should_follow(true),
+            "Jump to latest requests a tail pin even while scrolled up"
+        );
+        follow.mark_drawn(true);
+        follow.observe_rows(16, true);
+        assert!(
+            !follow.should_follow(true),
+            "the jump is consumed by the following frame"
+        );
 
         follow.mark_hidden();
         assert!(
@@ -2439,7 +3181,8 @@ mod tests {
         );
 
         follow.mark_drawn(true);
-        follow.set_at_bottom(false);
+        follow.observe_rows(16, true);
+        follow.observe_rows(16, false);
         follow.session_changed();
         assert!(
             follow.should_follow(true),
@@ -2514,16 +3257,18 @@ mod tests {
             }),
         );
         assert_eq!(live.entries.len(), 4);
-        assert!(matches!(live.entries[0], CommsEntry::User { .. }));
-        assert!(matches!(live.entries[1], CommsEntry::Thinking { .. }));
-        assert!(matches!(live.entries[2], CommsEntry::Tool(_)));
-        assert!(matches!(live.entries[3], CommsEntry::Assistant { .. }));
+        assert!(matches!(live.entries[0].kind, EntryKind::User { .. }));
+        assert!(matches!(live.entries[1].kind, EntryKind::Thinking { .. }));
+        assert!(matches!(live.entries[2].kind, EntryKind::Tool(_)));
+        assert!(matches!(live.entries[3].kind, EntryKind::Assistant { .. }));
         assert_eq!(
             live.stream.entries(),
-            vec![CommsEntry::Thinking {
-                id: "live-0".to_string(),
-                text: "par".to_string()
-            }]
+            vec![row(
+                EntryKind::Thinking {
+                    text: "par".to_string()
+                },
+                "live-0"
+            )]
         );
         assert!(live.stream.is_active());
         apply_attach_frame(
@@ -2535,10 +3280,12 @@ mod tests {
         );
         assert_eq!(
             live.stream.entries(),
-            vec![CommsEntry::Thinking {
-                id: "live-0".to_string(),
-                text: "partial".to_string()
-            }]
+            vec![row(
+                EntryKind::Thinking {
+                    text: "partial".to_string()
+                },
+                "live-0"
+            )]
         );
         apply_attach_frame(
             &mut live,
@@ -2616,23 +3363,31 @@ mod tests {
     #[test]
     fn copy_all_includes_thinking_arguments_and_results() {
         let entries = vec![
-            CommsEntry::Thinking {
-                id: "msg-1".to_string(),
-                text: "consider\nnext".to_string(),
-            },
-            CommsEntry::Tool(ToolCall {
-                id: Some("c1".to_string()),
-                name: "pwsh".to_string(),
-                arguments: r#"{"description":"List files","command":"ls"}"#.to_string(),
-                result: Some(crate::comms::ToolResult {
-                    text: "main.rs".to_string(),
-                    is_error: false,
+            row(
+                EntryKind::Thinking {
+                    text: "consider\nnext".to_string(),
+                },
+                "msg-1",
+            ),
+            row(
+                EntryKind::Tool(ToolCall {
+                    id: Some("c1".to_string()),
+                    name: "pwsh".to_string(),
+                    arguments: r#"{"description":"List files","command":"ls"}"#.to_string(),
+                    result: Some(crate::comms::ToolResult {
+                        text: "main.rs".to_string(),
+                        is_error: false,
+                    }),
                 }),
-            }),
-            CommsEntry::Assistant {
-                id: "msg-1".to_string(),
-                text: "Done".to_string(),
-            },
+                "c1",
+            ),
+            row(
+                EntryKind::Assistant {
+                    text: "Done".to_string(),
+                    attachments: Vec::new(),
+                },
+                "msg-1",
+            ),
         ];
         let text = comms_transcript(&entries, &[]);
         assert!(text.contains("THINK:\nconsider\nnext"));
