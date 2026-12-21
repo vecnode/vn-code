@@ -54,19 +54,45 @@ consumer for people who want a native control surface.
   name in a tinted pill, status, arguments and result. Each row carries a
   provenance line underneath with its workspace, conversation id and source id.
   Assistant, Think and tool rows keep a one-line preview and toggle on click;
-  their blocks update in place while a step streams,
-  including the live `block-start`, `*-delta` and `block-end` chunks. Expanded
-  state is keyed by the durable message or call id, so trimming old rows does
-  not move an open row onto a new message. **Refresh** and **Copy all** sit in
-  the Comms toolbar, and Copy all includes reasoning, arguments and results. The
-  transcript owns the page's scroll area: opening Comms or switching
-  conversations pins the bar to the last row; afterwards new content follows
-  only while the view is already at the bottom, so scrolling up keeps the
-  reader's anchor and returning to the bottom resumes following. When the
-  harness is not running (or attach is unavailable) it falls back to reading the
-  newest web session log for this checkout (`sessions/.../session.vN.jsonl.zstd`)
-  on a worker thread and shows the committed thinking, tool calls and results
-  from the same transcript model. It never sends a prompt or mutates the session.
+  their blocks update in place while a step streams, including the live
+  `block-start`, `*-delta` and `block-end` chunks. Expanded state is keyed by
+  the durable message or call id, so trimming old rows does not move an open
+  row onto a new message. Expanded **ARGUMENTS** and **RESULT** code panes cap
+  at 600 and 440 points with their own scroll areas. The toolbar and transcript
+  sit inside one bordered, rounded panel that fills the available width and
+  height below the page heading.
+
+  The toolbar has **Refresh**, **Copy all**, a transcript search box focused
+  with Ctrl+F, and the filter chips **All / Replies / Think / Tools / Issues**.
+  Search matches message text, thinking, tool names, arguments, results,
+  notices and attachment names; filters narrow the same rows and show a match
+  count. Copy all includes reasoning, arguments, results, notices, queued
+  prompts and attachment metadata. Turns are grouped under a header carrying
+  the live marker, distinct step count, summed token usage, cache-hit share and
+  elapsed time when the turn ended. A completed turn can fold its Think, Tool
+  and notice rows with **Hide work** while user and Assistant replies stay
+  visible; the live turn always stays open.
+
+  Health rows cover `llm/retry` and `llm/retry-started`, compaction
+  start/summary/end, command run/done, approvals asked/decided, subagent
+  results and non-completed turn endings. Their detail opens on demand and
+  their level drives the warning/error styling. A human prompt spliced into
+  the agent inbox while a turn is running appears as a bordered **You ·
+  queued** bubble and is replaced by the durable message with the same id when
+  it commits. File and image blocks on user or Assistant messages render as
+  read-only chips. Image ids that resolve to DSH's content-addressed object
+  store get a bounded thumbnail decoded by `previews.rs` on its own worker
+  thread; texture upload happens only when that result arrives, never in the
+  frame-thread file read or decoder.
+
+  Opening Comms or switching conversations pins the transcript to its last
+  row; afterwards new content follows only while the view is already at the
+  bottom. Scrolling up keeps the reader's anchor and shows a floating **↓ N new
+  below · Jump to latest** button; pressing it re-arms the tail. When the
+  harness is not running (or attach is unavailable) Comms falls back to reading
+  the newest web session log for this checkout
+  (`sessions/.../session.vN.jsonl.zstd`) on a worker thread and shows the same
+  transcript model. It never sends a prompt or mutates the session.
 - **Access:** a read-only screen below **Comms** in the rail. It shows the DSH
   control locations (workspace, harness home, web profile, session store, pin,
   runtime and loopback origin), each workspace with its conversation and running

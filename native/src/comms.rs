@@ -25,41 +25,174 @@ const ENTRY_LIMIT: usize = 600;
 
 /// One row of the Comms transcript, in the order it happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Entry {
-    /// A human message (`source.kind == "user"`).
+pub(crate) struct Entry {
+    /// What the row means and the content it carries.
+    pub(crate) kind: EntryKind,
+    /// The durable id shown under the row: the user message id, the assistant
+    /// message id (shared by its blocks), the tool call id, or an event id.
+    pub(crate) id: String,
+    /// The turn this row belongs to, when the session has recorded one.
+    pub(crate) turn: Option<u64>,
+    /// The step within the turn, when known.
+    pub(crate) step: Option<u64>,
+    /// The event wall-clock time in milliseconds, when the harness supplied it.
+    pub(crate) time_ms: Option<u64>,
+    /// Token accounting carried by an assistant message. A completed turn sums
+    /// this over its rows; it is never shown on every block.
+    pub(crate) usage: Option<Usage>,
+}
+
+/// The payload of a transcript row. Bookkeeping rows carry structure for the
+/// turn header; they are never drawn as transcript content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EntryKind {
+    /// A durable human prompt (`source.kind == "user"`).
     User {
-        /// The durable message id, used as the entry's provenance id.
-        id: String,
-        /// The visible prompt text.
         text: String,
+        attachments: Vec<Attachment>,
     },
-    /// Visible assistant text.
+    /// Visible assistant text. An attachment-only message has empty text.
     Assistant {
-        /// The durable message id this block belongs to.
-        id: String,
-        /// The visible answer text.
         text: String,
+        attachments: Vec<Attachment>,
     },
     /// The model's reasoning, shown as a collapsible Think row.
-    Thinking {
-        /// The durable message id this block belongs to.
-        id: String,
-        /// The reasoning text.
-        text: String,
-    },
+    Thinking { text: String },
     /// One tool call, including its arguments and eventual result.
     Tool(ToolCall),
+    /// A retry, compaction, command, approval or subagent notice.
+    Notice(Notice),
+    /// A human prompt seen in the agent inbox before its durable message.
+    Queued {
+        text: String,
+        attachments: Vec<Attachment>,
+    },
+    /// Marks the first recorded event of a turn.
+    TurnStart,
+    /// Marks a terminal turn event and carries its outcome kind.
+    TurnEnd { reason: String },
 }
 
 impl Entry {
-    /// The durable id shown under the row: the user message id, the assistant
-    /// message id (shared by its text/reasoning blocks), or the tool call id.
+    /// The durable id shown under the row.
     pub(crate) fn id(&self) -> &str {
-        match self {
-            Self::User { id, .. } | Self::Assistant { id, .. } | Self::Thinking { id, .. } => id,
-            Self::Tool(call) => call.id.as_deref().unwrap_or(""),
+        &self.id
+    }
+
+    /// Whether this row is drawn in the transcript (turn brackets are not).
+    pub(crate) fn is_row(&self) -> bool {
+        !matches!(self.kind, EntryKind::TurnStart | EntryKind::TurnEnd { .. })
+    }
+
+    /// Process rows that a completed turn may fold away while keeping replies.
+    pub(crate) fn is_work_detail(&self) -> bool {
+        matches!(
+            self.kind,
+            EntryKind::Thinking { .. } | EntryKind::Tool(_) | EntryKind::Notice(_)
+        )
+    }
+
+    /// Whether this row should remain visible in the Issues filter.
+    pub(crate) fn is_issue(&self) -> bool {
+        match &self.kind {
+            EntryKind::Tool(call) => call.state() == ToolState::Failed,
+            EntryKind::Notice(notice) => notice.level != NoticeLevel::Info,
+            _ => false,
         }
     }
+
+    /// The kind name used by search and the copied transcript.
+    pub(crate) fn kind_label(&self) -> &'static str {
+        match self.kind {
+            EntryKind::User { .. } => "user",
+            EntryKind::Assistant { .. } => "assistant",
+            EntryKind::Thinking { .. } => "thinking",
+            EntryKind::Tool(_) => "tool",
+            EntryKind::Notice(_) => "notice",
+            EntryKind::Queued { .. } => "queued",
+            EntryKind::TurnStart | EntryKind::TurnEnd { .. } => "turn",
+        }
+    }
+}
+
+/// Token accounting for one assistant message. The fields mirror DSH's usage
+/// object; `total` is used when older logs omit it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Usage {
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
+    pub(crate) cache_read_tokens: u64,
+    pub(crate) cache_write_tokens: u64,
+    pub(crate) total_tokens: u64,
+}
+
+impl Usage {
+    /// Total tokens reported by the provider, or the sum of its components.
+    pub(crate) fn total(&self) -> u64 {
+        if self.total_tokens > 0 {
+            self.total_tokens
+        } else {
+            self.input_tokens
+                + self.output_tokens
+                + self.cache_read_tokens
+                + self.cache_write_tokens
+        }
+    }
+
+    /// The share of prompt accounting served from the provider cache.
+    pub(crate) fn cache_hit_percent(&self) -> Option<u32> {
+        let prompt = self.input_tokens + self.cache_read_tokens + self.cache_write_tokens;
+        self.cache_read_tokens
+            .saturating_mul(100)
+            .checked_div(prompt)
+            .map(|value| value as u32)
+    }
+
+    /// Fold another assistant message's accounting into a turn total.
+    pub(crate) fn add(&mut self, other: &Self) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
+        self.total_tokens += other.total_tokens;
+    }
+}
+
+/// A model-visible file or image reference attached to a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Attachment {
+    pub(crate) kind: AttachmentKind,
+    /// `sha256:<hex>` for a local DSH attachment object, when the harness
+    /// supplied an identity. The UI uses it only to resolve an optional preview.
+    pub(crate) id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) media_type: Option<String>,
+    pub(crate) bytes: Option<u64>,
+    pub(crate) width: Option<u64>,
+    pub(crate) height: Option<u64>,
+}
+
+/// The two message-attachment shapes the transcript draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttachmentKind {
+    Image,
+    File,
+}
+
+/// A read-only system or health row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Notice {
+    pub(crate) level: NoticeLevel,
+    pub(crate) title: String,
+    pub(crate) detail: String,
+}
+
+/// How a notice should read: informational, a warning, or an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeLevel {
+    Info,
+    Warning,
+    Error,
 }
 
 /// One tool call in the transcript.
@@ -360,67 +493,40 @@ fn parse_entries(jsonl: &[u8]) -> Vec<Entry> {
 }
 
 /// Fold one durable session event into the transcript. Shared by the log
-/// reader and the live web-attach frame reader.
+/// reader and the live web-attach frame reader. Only reads the event value;
+/// the caller owns every byte that reaches the frame thread.
 pub(crate) fn apply_event(entries: &mut Vec<Entry>, event: &Value) {
+    apply_event_inner(entries, event);
+    trim_entries(entries);
+}
+
+fn apply_event_inner(entries: &mut Vec<Entry>, event: &Value) {
+    let time_ms = event.get("time").and_then(Value::as_u64);
     match event.get("type").and_then(Value::as_str) {
         Some("user/message") => {
-            let kind = event.pointer("/data/source/kind").and_then(Value::as_str);
-            if kind != Some("user") {
+            if event.pointer("/data/source/kind").and_then(Value::as_str) != Some("user") {
                 return;
             }
             let text = text_blocks(event.pointer("/data/content"));
-            if !text.trim().is_empty() {
-                entries.push(Entry::User {
-                    id: non_empty(event.pointer("/data/id"))
-                        .unwrap_or_else(|| event_id(event, "user")),
-                    text,
-                });
-            }
-        }
-        Some("assistant/message") => {
-            let Some(blocks) = event
-                .pointer("/data/message/content")
-                .and_then(Value::as_array)
-            else {
+            let attachments = attachments_of(event.pointer("/data/content"));
+            if text.trim().is_empty() && attachments.is_empty() {
                 return;
-            };
-            let message_id = non_empty(event.pointer("/data/message/id"))
-                .unwrap_or_else(|| event_id(event, "assistant"));
-            for block in blocks {
-                match block.get("type").and_then(Value::as_str) {
-                    Some("text") => {
-                        if let Some(text) = block.get("text").and_then(Value::as_str)
-                            && !text.trim().is_empty()
-                        {
-                            entries.push(Entry::Assistant {
-                                id: message_id.clone(),
-                                text: text.to_string(),
-                            });
-                        }
-                    }
-                    Some("reasoning") => {
-                        if let Some(text) = block.get("text").and_then(Value::as_str)
-                            && !text.trim().is_empty()
-                        {
-                            entries.push(Entry::Thinking {
-                                id: message_id.clone(),
-                                text: text.to_string(),
-                            });
-                        }
-                    }
-                    Some("tool-call") => upsert_tool(
-                        entries,
-                        ToolCall {
-                            id: non_empty(block.get("id")),
-                            name: string_field(block.get("name")),
-                            arguments: string_field(block.get("arguments")),
-                            result: None,
-                        },
-                    ),
-                    _ => {}
-                }
             }
+            let id =
+                non_empty(event.pointer("/data/id")).unwrap_or_else(|| event_id(event, "user"));
+            entries.retain(|entry| {
+                !(matches!(entry.kind, EntryKind::Queued { .. }) && entry.id == id)
+            });
+            entries.push(Entry {
+                kind: EntryKind::User { text, attachments },
+                turn: event_turn(event).or_else(|| current_turn(entries)),
+                step: event_step(event),
+                id,
+                time_ms,
+                usage: None,
+            });
         }
+        Some("assistant/message") => apply_assistant_message(entries, event, time_ms),
         Some("tool/call") => {
             let Some(data) = event.get("data") else {
                 return;
@@ -433,6 +539,9 @@ pub(crate) fn apply_event(entries: &mut Vec<Entry>, event: &Value) {
                     arguments: string_field(data.get("arguments")),
                     result: None,
                 },
+                event_turn(event).or_else(|| current_turn(entries)),
+                event_step(event),
+                time_ms,
             );
         }
         Some("tool/result") => {
@@ -449,9 +558,10 @@ pub(crate) fn apply_event(entries: &mut Vec<Entry>, event: &Value) {
             else {
                 return;
             };
-            let Some(Entry::Tool(call)) = entries.iter_mut().find(
-                |entry| matches!(entry, Entry::Tool(call) if call.id.as_deref() == Some(call_id)),
-            ) else {
+            let Some(call) = entries.iter_mut().find_map(|entry| match &mut entry.kind {
+                EntryKind::Tool(call) if call.id.as_deref() == Some(call_id) => Some(call),
+                _ => None,
+            }) else {
                 return;
             };
             call.result = Some(ToolResult {
@@ -463,9 +573,683 @@ pub(crate) fn apply_event(entries: &mut Vec<Entry>, event: &Value) {
                     || data.get("error").is_some_and(|error| !error.is_null()),
             });
         }
+        Some("turn/start") => {
+            let Some(turn) = event_turn(event) else {
+                return;
+            };
+            entries.push(Entry {
+                kind: EntryKind::TurnStart,
+                id: event_id(event, "turn-start"),
+                turn: Some(turn),
+                step: None,
+                time_ms,
+                usage: None,
+            });
+        }
+        Some("turn/end") => apply_turn_end(entries, event, time_ms),
+        Some("agent/inbox/spliced") => apply_inbox_splice(entries, event, time_ms),
+        Some("llm/retry") => apply_retry(entries, event, time_ms),
+        Some("llm/retry-started") => apply_retry_started(entries, event, time_ms),
+        Some("compaction/start") => {
+            apply_compaction(entries, event, time_ms, CompactionPhase::Start)
+        }
+        Some("compaction/summary") => {
+            apply_compaction(entries, event, time_ms, CompactionPhase::Summary)
+        }
+        Some("compaction/end") => apply_compaction(entries, event, time_ms, CompactionPhase::End),
+        Some("command/run") => apply_command(entries, event, time_ms, CommandPhase::Start),
+        Some("command/done") => apply_command(entries, event, time_ms, CommandPhase::Done),
+        Some("approval/asked") => apply_approval(entries, event, time_ms, ApprovalPhase::Asked),
+        Some("approval/decided") => apply_approval(entries, event, time_ms, ApprovalPhase::Decided),
+        Some("subagent/end" | "subagent/finished") => apply_subagent_end(entries, event, time_ms),
         _ => {}
     }
-    trim_entries(entries);
+}
+
+fn apply_assistant_message(entries: &mut Vec<Entry>, event: &Value, time_ms: Option<u64>) {
+    let Some(blocks) = event
+        .pointer("/data/message/content")
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    let message_id = non_empty(event.pointer("/data/message/id"))
+        .unwrap_or_else(|| event_id(event, "assistant"));
+    let turn = event_turn(event).or_else(|| current_turn(entries));
+    let step = event_step(event);
+    let usage = parse_usage(event.pointer("/data/usage"));
+    let start = entries.len();
+    let mut attachments = Vec::new();
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(text) = block.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    entries.push(Entry {
+                        kind: EntryKind::Assistant {
+                            text: text.to_string(),
+                            attachments: Vec::new(),
+                        },
+                        id: message_id.clone(),
+                        turn,
+                        step,
+                        time_ms,
+                        usage: None,
+                    });
+                }
+            }
+            Some("reasoning") => {
+                if let Some(text) = block.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    entries.push(Entry {
+                        kind: EntryKind::Thinking {
+                            text: text.to_string(),
+                        },
+                        id: message_id.clone(),
+                        turn,
+                        step,
+                        time_ms,
+                        usage: None,
+                    });
+                }
+            }
+            Some("tool-call") => upsert_tool(
+                entries,
+                ToolCall {
+                    id: non_empty(block.get("id")),
+                    name: string_field(block.get("name")),
+                    arguments: string_field(block.get("arguments")),
+                    result: None,
+                },
+                turn,
+                step,
+                time_ms,
+            ),
+            Some("image" | "file") => {
+                if let Some(attachment) = parse_attachment(block) {
+                    attachments.push(attachment);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !attachments.is_empty() {
+        let target = entries[start..].iter_mut().rev().find_map(|entry| {
+            if let EntryKind::Assistant {
+                attachments,
+                text: _,
+            } = &mut entry.kind
+            {
+                Some(attachments)
+            } else {
+                None
+            }
+        });
+        if let Some(existing) = target {
+            existing.extend(attachments);
+        } else {
+            entries.push(Entry {
+                kind: EntryKind::Assistant {
+                    text: String::new(),
+                    attachments,
+                },
+                id: message_id.clone(),
+                turn,
+                step,
+                time_ms,
+                usage: None,
+            });
+        }
+    }
+    if let Some(usage) = usage {
+        let target = if entries
+            .get(start)
+            .is_some_and(|entry| entry.id == message_id)
+        {
+            Some(start)
+        } else {
+            entries.iter().rposition(|entry| entry.id == message_id)
+        };
+        if let Some(first) = target.and_then(|index| entries.get_mut(index)) {
+            first.usage = Some(usage);
+        }
+    }
+}
+
+fn apply_turn_end(entries: &mut Vec<Entry>, event: &Value, time_ms: Option<u64>) {
+    let Some(turn) = event_turn(event) else {
+        return;
+    };
+    let reason = string_field(event.pointer("/data/reason/kind"));
+    if !reason.is_empty() && reason != "completed" {
+        let detail = failure_detail(event.pointer("/data/reason"));
+        let level = if matches!(reason.as_str(), "failed" | "error" | "quota") {
+            NoticeLevel::Error
+        } else {
+            NoticeLevel::Warning
+        };
+        push_notice(
+            entries,
+            format!("turn-{turn}-outcome"),
+            level,
+            format!("Turn {turn} · {reason}"),
+            detail,
+            Some(turn),
+            None,
+            time_ms,
+        );
+    }
+    entries.push(Entry {
+        kind: EntryKind::TurnEnd { reason },
+        id: event_id(event, "turn-end"),
+        turn: Some(turn),
+        step: None,
+        time_ms,
+        usage: None,
+    });
+}
+
+fn apply_inbox_splice(entries: &mut Vec<Entry>, event: &Value, time_ms: Option<u64>) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let target = data
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(target, "next-turn" | "next-step") {
+        return;
+    }
+    let removed = data
+        .get("removedCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    for _ in 0..removed {
+        let Some(index) = entries
+            .iter()
+            .rposition(|entry| matches!(entry.kind, EntryKind::Queued { .. }))
+        else {
+            break;
+        };
+        entries.remove(index);
+    }
+    let Some(items) = data.get("inserted").and_then(Value::as_array) else {
+        return;
+    };
+    let turn = current_turn(entries);
+    for item in items {
+        if item.pointer("/source/kind").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let text = text_blocks(item.get("content"));
+        let attachments = attachments_of(item.get("content"));
+        if text.trim().is_empty() && attachments.is_empty() {
+            continue;
+        }
+        let id = non_empty(item.get("id")).unwrap_or_else(|| event_id(event, "queued"));
+        if let Some(existing) = entries
+            .iter_mut()
+            .find(|entry| entry.id == id && matches!(entry.kind, EntryKind::Queued { .. }))
+        {
+            existing.kind = EntryKind::Queued { text, attachments };
+            existing.time_ms = time_ms;
+            existing.turn = existing.turn.or(turn);
+            continue;
+        }
+        entries.push(Entry {
+            kind: EntryKind::Queued { text, attachments },
+            id,
+            turn,
+            step: None,
+            time_ms,
+            usage: None,
+        });
+    }
+}
+
+fn apply_retry(entries: &mut Vec<Entry>, event: &Value, time_ms: Option<u64>) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let retry_id = non_empty(data.get("retryId")).unwrap_or_else(|| event_id(event, "retry"));
+    let retry = data.get("retry").and_then(Value::as_u64).unwrap_or(1);
+    let max_retries = data.get("maxRetries").and_then(Value::as_u64);
+    let delay = data.get("delayMs").and_then(Value::as_u64).unwrap_or(0);
+    let delay_label = if delay >= 1_000 {
+        format!("{:.1}s", delay as f64 / 1_000.0)
+    } else {
+        format!("{delay}ms")
+    };
+    let title = match max_retries {
+        Some(max) => format!("Retry {retry}/{max} scheduled · wait {delay_label}"),
+        None => format!("Retry {retry} scheduled · wait {delay_label}"),
+    };
+    let detail = failure_detail(data.get("failure"));
+    push_notice(
+        entries,
+        format!("retry-{retry_id}"),
+        NoticeLevel::Warning,
+        title,
+        detail,
+        data.get("turn")
+            .and_then(Value::as_u64)
+            .or_else(|| current_turn(entries)),
+        data.get("step").and_then(Value::as_u64),
+        time_ms,
+    );
+}
+
+fn apply_retry_started(entries: &mut Vec<Entry>, event: &Value, time_ms: Option<u64>) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let retry_id = non_empty(data.get("retryId")).unwrap_or_else(|| event_id(event, "retry"));
+    let id = format!("retry-{retry_id}");
+    let retry = data.get("retry").and_then(Value::as_u64).unwrap_or(1);
+    if let Some(notice) = find_notice_mut(entries, &id) {
+        notice.level = NoticeLevel::Info;
+        notice.title = format!("Retry {retry} started · the next attempt is in flight");
+        if notice.detail.is_empty() {
+            notice.detail =
+                "The previous provider attempt failed; the retry wait finished.".to_string();
+        }
+    } else {
+        push_notice(
+            entries,
+            id,
+            NoticeLevel::Info,
+            format!("Retry {retry} started · the next attempt is in flight"),
+            String::new(),
+            data.get("turn")
+                .and_then(Value::as_u64)
+                .or_else(|| current_turn(entries)),
+            data.get("step").and_then(Value::as_u64),
+            time_ms,
+        );
+    }
+}
+
+enum CompactionPhase {
+    Start,
+    Summary,
+    End,
+}
+
+fn apply_compaction(
+    entries: &mut Vec<Entry>,
+    event: &Value,
+    time_ms: Option<u64>,
+    phase: CompactionPhase,
+) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let compaction_id =
+        non_empty(data.get("compactionId")).unwrap_or_else(|| event_id(event, "compaction"));
+    let id = format!("compaction-{compaction_id}");
+    let turn = data
+        .get("turn")
+        .and_then(Value::as_u64)
+        .or_else(|| current_turn(entries));
+    match phase {
+        CompactionPhase::Start => push_notice(
+            entries,
+            id,
+            NoticeLevel::Info,
+            "Compacting the conversation".to_string(),
+            "A new checkpoint will replace the shadowed context items.".to_string(),
+            turn,
+            None,
+            time_ms,
+        ),
+        CompactionPhase::Summary => {
+            let summary = text_blocks(data.get("summary"));
+            if let Some(notice) = find_notice_mut(entries, &id) {
+                notice.title = "Compaction checkpoint saved".to_string();
+                notice.detail = summary;
+            } else {
+                push_notice(
+                    entries,
+                    id,
+                    NoticeLevel::Info,
+                    "Compaction checkpoint saved".to_string(),
+                    summary,
+                    turn,
+                    None,
+                    time_ms,
+                );
+            }
+        }
+        CompactionPhase::End => {
+            if let Some(notice) = find_notice_mut(entries, &id) {
+                notice.title = "Compaction complete".to_string();
+            } else {
+                push_notice(
+                    entries,
+                    id,
+                    NoticeLevel::Info,
+                    "Compaction complete".to_string(),
+                    String::new(),
+                    turn,
+                    None,
+                    time_ms,
+                );
+            }
+        }
+    }
+}
+
+enum CommandPhase {
+    Start,
+    Done,
+}
+
+fn apply_command(
+    entries: &mut Vec<Entry>,
+    event: &Value,
+    time_ms: Option<u64>,
+    phase: CommandPhase,
+) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let command_id = non_empty(data.get("commandId")).unwrap_or_else(|| event_id(event, "command"));
+    let id = format!("command-{command_id}");
+    let turn = current_turn(entries);
+    match phase {
+        CommandPhase::Start => {
+            let name = string_field(data.get("name"));
+            let args = string_field(data.get("args"));
+            let title = if args.trim().is_empty() {
+                format!("Command /{name}")
+            } else {
+                format!("Command /{name} {args}")
+            };
+            push_notice(
+                entries,
+                id,
+                NoticeLevel::Info,
+                title,
+                "Running…".to_string(),
+                turn,
+                None,
+                time_ms,
+            );
+        }
+        CommandPhase::Done => {
+            let kind = string_field(data.get("kind"));
+            let text = string_field(data.get("text"));
+            let level = if matches!(kind.as_str(), "success" | "ok" | "completed") {
+                NoticeLevel::Info
+            } else {
+                NoticeLevel::Error
+            };
+            let detail = if kind.is_empty() {
+                text
+            } else {
+                format!("{kind} · {text}")
+            };
+            if let Some(notice) = find_notice_mut(entries, &id) {
+                notice.level = level;
+                notice.detail = detail;
+            } else {
+                push_notice(
+                    entries,
+                    id,
+                    level,
+                    "Command finished".to_string(),
+                    detail,
+                    turn,
+                    None,
+                    time_ms,
+                );
+            }
+        }
+    }
+}
+
+enum ApprovalPhase {
+    Asked,
+    Decided,
+}
+
+fn apply_approval(
+    entries: &mut Vec<Entry>,
+    event: &Value,
+    time_ms: Option<u64>,
+    phase: ApprovalPhase,
+) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let approval_id = non_empty(data.get("id")).unwrap_or_else(|| event_id(event, "approval"));
+    let id = format!("approval-{approval_id}");
+    let turn = current_turn(entries);
+    match phase {
+        ApprovalPhase::Asked => {
+            let tool = string_field(data.get("toolName"));
+            let reason = string_field(data.get("reason"));
+            push_notice(
+                entries,
+                id,
+                NoticeLevel::Warning,
+                if tool.is_empty() {
+                    "Approval requested".to_string()
+                } else {
+                    format!("Approval requested · {tool}")
+                },
+                reason,
+                turn,
+                None,
+                time_ms,
+            );
+        }
+        ApprovalPhase::Decided => {
+            let outcome = string_field(data.get("outcome"));
+            let level = if outcome.contains("denied") || outcome.contains("rejected") {
+                NoticeLevel::Warning
+            } else {
+                NoticeLevel::Info
+            };
+            if let Some(notice) = find_notice_mut(entries, &id) {
+                notice.level = level;
+                notice.detail = format!("Outcome: {outcome}");
+            } else {
+                push_notice(
+                    entries,
+                    id,
+                    level,
+                    format!("Approval {outcome}"),
+                    String::new(),
+                    turn,
+                    None,
+                    time_ms,
+                );
+            }
+        }
+    }
+}
+
+fn apply_subagent_end(entries: &mut Vec<Entry>, event: &Value, time_ms: Option<u64>) {
+    let Some(data) = event.get("data") else {
+        return;
+    };
+    let id = non_empty(data.get("runId"))
+        .or_else(|| non_empty(data.get("id")))
+        .unwrap_or_else(|| event_id(event, "subagent"));
+    let name = non_empty(data.get("name"))
+        .or_else(|| non_empty(data.get("label")))
+        .or_else(|| non_empty(data.get("agentName")));
+    let outcome = data
+        .get("outcome")
+        .or_else(|| data.get("status"))
+        .map(Value::to_string)
+        .unwrap_or_default();
+    let failed = ["failed", "error", "canceled", "cancelled", "interrupted"]
+        .iter()
+        .any(|word| outcome.contains(word))
+        || outcome.contains("\"kind\":\"error\"");
+    let title = match &name {
+        Some(name) => format!("Subagent finished · {name}"),
+        None => "Subagent finished".to_string(),
+    };
+    let detail = [data.get("result"), data.get("summary"), data.get("outcome")]
+        .into_iter()
+        .map(failure_detail)
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| outcome.clone());
+    push_notice(
+        entries,
+        format!("subagent-{id}"),
+        if failed {
+            NoticeLevel::Error
+        } else {
+            NoticeLevel::Info
+        },
+        title,
+        detail,
+        current_turn(entries),
+        None,
+        time_ms,
+    );
+}
+
+fn event_turn(event: &Value) -> Option<u64> {
+    event.pointer("/data/turn").and_then(Value::as_u64)
+}
+
+fn event_step(event: &Value) -> Option<u64> {
+    event.pointer("/data/step").and_then(Value::as_u64)
+}
+
+fn current_turn(entries: &[Entry]) -> Option<u64> {
+    entries.iter().rev().find_map(|entry| entry.turn)
+}
+
+fn parse_usage(value: Option<&Value>) -> Option<Usage> {
+    let usage = value?;
+    let read = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let parsed = Usage {
+        input_tokens: read("inputTokens"),
+        output_tokens: read("outputTokens"),
+        cache_read_tokens: read("cacheReadTokens"),
+        cache_write_tokens: read("cacheWriteTokens"),
+        total_tokens: read("totalTokens"),
+    };
+    (parsed.total() > 0).then_some(parsed)
+}
+
+fn parse_attachment(block: &Value) -> Option<Attachment> {
+    let kind = match block.get("type").and_then(Value::as_str) {
+        Some("image") => AttachmentKind::Image,
+        Some("file") => AttachmentKind::File,
+        _ => return None,
+    };
+    let attachment = block.get("attachment").unwrap_or(block);
+    let id = non_empty(attachment.get("attachmentId")).or_else(|| non_empty(attachment.get("id")));
+    let media_type = non_empty(attachment.get("mediaType"));
+    let name = non_empty(attachment.get("name"))
+        .or_else(|| non_empty(attachment.get("filename")))
+        .or_else(|| non_empty(block.get("name")))
+        .unwrap_or_else(|| match kind {
+            AttachmentKind::Image => "Image".to_string(),
+            AttachmentKind::File => "File".to_string(),
+        });
+    Some(Attachment {
+        kind,
+        id,
+        name,
+        media_type,
+        bytes: attachment.get("bytes").and_then(Value::as_u64),
+        width: attachment.get("width").and_then(Value::as_u64),
+        height: attachment.get("height").and_then(Value::as_u64),
+    })
+}
+
+fn attachments_of(value: Option<&Value>) -> Vec<Attachment> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(parse_attachment)
+        .collect()
+}
+
+fn failure_detail(value: Option<&Value>) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Object(_) => {
+            let message = non_empty(value.get("message"))
+                .or_else(|| non_empty(value.get("text")))
+                .or_else(|| non_empty(value.get("summary")))
+                .unwrap_or_default();
+            let code = non_empty(value.get("code")).unwrap_or_default();
+            match (message.is_empty(), code.is_empty()) {
+                (false, false) => format!("{message} · {code}"),
+                (false, true) => message,
+                (true, false) => code,
+                (true, true) => String::new(),
+            }
+        }
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn find_notice_mut<'a>(entries: &'a mut [Entry], id: &str) -> Option<&'a mut Notice> {
+    entries.iter_mut().find_map(|entry| {
+        if entry.id != id {
+            return None;
+        }
+        match &mut entry.kind {
+            EntryKind::Notice(notice) => Some(notice),
+            _ => None,
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_notice(
+    entries: &mut Vec<Entry>,
+    id: String,
+    level: NoticeLevel,
+    title: String,
+    detail: String,
+    turn: Option<u64>,
+    step: Option<u64>,
+    time_ms: Option<u64>,
+) {
+    if let Some(existing) = entries
+        .iter_mut()
+        .find(|entry| entry.id == id && matches!(entry.kind, EntryKind::Notice(_)))
+    {
+        existing.kind = EntryKind::Notice(Notice {
+            level,
+            title,
+            detail,
+        });
+        existing.turn = existing.turn.or(turn);
+        existing.step = existing.step.or(step);
+        existing.time_ms = existing.time_ms.or(time_ms);
+        return;
+    }
+    entries.push(Entry {
+        kind: EntryKind::Notice(Notice {
+            level,
+            title,
+            detail,
+        }),
+        id,
+        turn,
+        step,
+        time_ms,
+        usage: None,
+    });
 }
 
 fn trim_entries(entries: &mut Vec<Entry>) {
@@ -482,24 +1266,46 @@ fn event_id(event: &Value, prefix: &str) -> String {
         .map_or_else(|| prefix.to_string(), |seq| format!("{prefix}-{seq}"))
 }
 
-fn upsert_tool(entries: &mut Vec<Entry>, call: ToolCall) {
-    if let Some(id) = call.id.as_deref()
-        && let Some(Entry::Tool(existing)) = entries.iter_mut().find(
-            |entry| matches!(entry, Entry::Tool(existing) if existing.id.as_deref() == Some(id)),
-        )
-    {
-        if !call.name.trim().is_empty() {
-            existing.name = call.name;
-        }
-        if !call.arguments.is_empty() {
-            existing.arguments = call.arguments;
-        }
-        return;
-    }
+fn upsert_tool(
+    entries: &mut Vec<Entry>,
+    call: ToolCall,
+    turn: Option<u64>,
+    step: Option<u64>,
+    time_ms: Option<u64>,
+) {
     if call.id.is_none() && call.name.trim().is_empty() && call.arguments.is_empty() {
         return;
     }
-    entries.push(Entry::Tool(call));
+    if let Some(id) = call.id.as_deref()
+        && let Some(existing) = entries.iter_mut().find(|entry| {
+            matches!(&entry.kind, EntryKind::Tool(existing) if existing.id.as_deref() == Some(id))
+        })
+    {
+        if let EntryKind::Tool(existing) = &mut existing.kind {
+            if !call.name.trim().is_empty() {
+                existing.name = call.name;
+            }
+            if !call.arguments.is_empty() {
+                existing.arguments = call.arguments;
+            }
+        }
+        if existing.id.is_empty() {
+            existing.id = id.to_string();
+        }
+        existing.turn = existing.turn.or(turn);
+        existing.step = existing.step.or(step);
+        existing.time_ms = existing.time_ms.or(time_ms);
+        return;
+    }
+    let id = call.id.clone().unwrap_or_default();
+    entries.push(Entry {
+        kind: EntryKind::Tool(call),
+        id,
+        turn,
+        step,
+        time_ms,
+        usage: None,
+    });
 }
 
 fn text_blocks(value: Option<&Value>) -> String {
@@ -544,6 +1350,9 @@ fn string_field(value: Option<&Value>) -> String {
 pub(crate) struct LiveStream {
     blocks: BTreeMap<usize, StreamBlock>,
     active: bool,
+    turn: Option<u64>,
+    step: Option<u64>,
+    time_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -568,12 +1377,18 @@ impl LiveStream {
     pub(crate) fn clear(&mut self) {
         self.blocks.clear();
         self.active = false;
+        self.turn = None;
+        self.step = None;
+        self.time_ms = None;
     }
 
     /// Start a new live attempt, discarding the previous one.
-    pub(crate) fn start(&mut self) {
+    pub(crate) fn start(&mut self, turn: Option<u64>, step: Option<u64>, time_ms: Option<u64>) {
         self.blocks.clear();
         self.active = true;
+        self.turn = turn;
+        self.step = step;
+        self.time_ms = time_ms;
     }
 
     /// The stream ended; the durable assistant message is next.
@@ -582,9 +1397,18 @@ impl LiveStream {
     }
 
     /// Fold the compact opening baseline of an in-progress attempt.
-    pub(crate) fn apply_baseline(&mut self, records: &[Value]) {
+    pub(crate) fn apply_baseline(
+        &mut self,
+        records: &[Value],
+        turn: Option<u64>,
+        step: Option<u64>,
+        time_ms: Option<u64>,
+    ) {
         self.blocks.clear();
         self.active = true;
+        self.turn = turn;
+        self.step = step;
+        self.time_ms = time_ms;
         for record in records {
             self.apply_record(record);
         }
@@ -705,13 +1529,24 @@ impl LiveStream {
         self.blocks
             .iter()
             .filter_map(|(index, block)| match block {
-                StreamBlock::Text(text) if !text.trim().is_empty() => Some(Entry::Assistant {
+                StreamBlock::Text(text) if !text.trim().is_empty() => Some(Entry {
+                    kind: EntryKind::Assistant {
+                        text: text.clone(),
+                        attachments: Vec::new(),
+                    },
                     id: format!("live-{index}"),
-                    text: text.clone(),
+                    turn: self.turn,
+                    step: self.step,
+                    time_ms: self.time_ms,
+                    usage: None,
                 }),
-                StreamBlock::Thinking(text) if !text.trim().is_empty() => Some(Entry::Thinking {
+                StreamBlock::Thinking(text) if !text.trim().is_empty() => Some(Entry {
+                    kind: EntryKind::Thinking { text: text.clone() },
                     id: format!("live-{index}"),
-                    text: text.clone(),
+                    turn: self.turn,
+                    step: self.step,
+                    time_ms: self.time_ms,
+                    usage: None,
                 }),
                 StreamBlock::Tool(call)
                     if !call.name.trim().is_empty() || !call.arguments.is_empty() =>
@@ -720,7 +1555,15 @@ impl LiveStream {
                     if call.id.is_none() {
                         call.id = Some(format!("live-{index}"));
                     }
-                    Some(Entry::Tool(call))
+                    let id = call.id.clone().unwrap_or_default();
+                    Some(Entry {
+                        kind: EntryKind::Tool(call),
+                        id,
+                        turn: self.turn,
+                        step: self.step,
+                        time_ms: self.time_ms,
+                        usage: None,
+                    })
                 }
                 _ => None,
             })
@@ -856,6 +1699,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn row(kind: EntryKind, id: &str) -> Entry {
+        Entry {
+            kind,
+            id: id.to_string(),
+            turn: None,
+            step: None,
+            time_ms: None,
+            usage: None,
+        }
+    }
+
     #[test]
     fn project_key_matches_the_web_profile_layout() {
         assert_eq!(
@@ -885,20 +1739,29 @@ mod tests {
         let entries = parse_entries(jsonl.as_bytes());
         assert_eq!(entries.len(), 4);
         assert_eq!(
-            entries[0],
-            Entry::User {
-                id: "msg-user".to_string(),
-                text: "hello".to_string()
+            entries[0].kind,
+            EntryKind::User {
+                text: "hello".to_string(),
+                attachments: vec![Attachment {
+                    kind: AttachmentKind::Image,
+                    id: None,
+                    name: "Image".to_string(),
+                    media_type: None,
+                    bytes: None,
+                    width: None,
+                    height: None,
+                }],
             }
         );
+        assert_eq!(entries[0].id, "msg-user");
         assert_eq!(
-            entries[1],
-            Entry::Thinking {
-                id: "msg-assistant".to_string(),
+            entries[1].kind,
+            EntryKind::Thinking {
                 text: "think".to_string()
             }
         );
-        if let Entry::Tool(call) = &entries[2] {
+        assert_eq!(entries[1].id, "msg-assistant");
+        if let EntryKind::Tool(call) = &entries[2].kind {
             assert_eq!(call.id.as_deref(), Some("call-1"));
             assert_eq!(call.name, "read");
             assert_eq!(call.arguments, r#"{"file_path":"a"}"#);
@@ -910,15 +1773,16 @@ mod tests {
                 })
             );
         } else {
-            assert!(matches!(entries[2], Entry::Tool(_)));
+            assert!(matches!(entries[2].kind, EntryKind::Tool(_)));
         }
         assert_eq!(
-            entries[3],
-            Entry::Assistant {
-                id: "msg-assistant".to_string(),
-                text: "answer".to_string()
+            entries[3].kind,
+            EntryKind::Assistant {
+                text: "answer".to_string(),
+                attachments: Vec::new(),
             }
         );
+        assert_eq!(entries[3].id, "msg-assistant");
     }
 
     #[test]
@@ -930,11 +1794,11 @@ mod tests {
             "\n"
         );
         let entries = parse_entries(jsonl.as_bytes());
-        if let Entry::Tool(call) = &entries[0] {
+        if let EntryKind::Tool(call) = &entries[0].kind {
             assert_eq!(call.state(), ToolState::Failed);
             assert!(call.result.as_ref().is_some_and(|result| result.is_error));
         } else {
-            assert!(matches!(entries[0], Entry::Tool(_)));
+            assert!(matches!(entries[0].kind, EntryKind::Tool(_)));
         }
     }
 
@@ -955,48 +1819,64 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0],
-            Entry::User {
-                id: "user".to_string(),
-                text: "one".to_string()
-            }
+            row(
+                EntryKind::User {
+                    text: "one".to_string(),
+                    attachments: Vec::new(),
+                },
+                "user"
+            )
         );
     }
 
     #[test]
     fn compact_snapshot_stream_records_expand_into_thinking_tools_and_text() {
         let mut stream = LiveStream::default();
-        stream.apply_baseline(&[
-            json!({"type": "chunk", "time": 1, "chunk": {"type": "block-start", "index": 0, "blockType": "reasoning"}}),
-            json!({"type": "reasoning-chunks", "time0": 2, "index": 0, "dt": [1], "texts": ["Think", " more"]}),
-            json!({"type": "tool-call-chunks", "time0": 3, "index": 1, "dt": [1], "id": "call-1", "name": "read", "args": ["{\"path\":", "\"a\"}"]}),
-            json!({"type": "text-chunks", "time0": 4, "index": 2, "dt": [1, 2], "texts": ["Hel", "lo"]}),
-        ]);
-        assert!(stream.is_active());
-        assert_eq!(
-            stream.entries(),
-            vec![
-                Entry::Thinking {
-                    id: "live-0".to_string(),
-                    text: "Think more".to_string()
-                },
-                Entry::Tool(ToolCall {
-                    id: Some("call-1".to_string()),
-                    name: "read".to_string(),
-                    arguments: r#"{"path":"a"}"#.to_string(),
-                    result: None,
-                }),
-                Entry::Assistant {
-                    id: "live-2".to_string(),
-                    text: "Hello".to_string()
-                },
-            ]
+        stream.apply_baseline(
+            &[
+                json!({"type": "chunk", "time": 1, "chunk": {"type": "block-start", "index": 0, "blockType": "reasoning"}}),
+                json!({"type": "reasoning-chunks", "time0": 2, "index": 0, "dt": [1], "texts": ["Think", " more"]}),
+                json!({"type": "tool-call-chunks", "time0": 3, "index": 1, "dt": [1], "id": "call-1", "name": "read", "args": ["{\"path\":", "\"a\"}"]}),
+                json!({"type": "text-chunks", "time0": 4, "index": 2, "dt": [1, 2], "texts": ["Hel", "lo"]}),
+            ],
+            Some(7),
+            Some(2),
+            None,
         );
+        assert!(stream.is_active());
+        let entries = stream.entries();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries[0].kind,
+            EntryKind::Thinking {
+                text: "Think more".to_string()
+            }
+        );
+        assert_eq!(entries[0].turn, Some(7));
+        assert_eq!(entries[0].step, Some(2));
+        assert_eq!(
+            entries[1].kind,
+            EntryKind::Tool(ToolCall {
+                id: Some("call-1".to_string()),
+                name: "read".to_string(),
+                arguments: r#"{"path":"a"}"#.to_string(),
+                result: None,
+            })
+        );
+        assert_eq!(
+            entries[2].kind,
+            EntryKind::Assistant {
+                text: "Hello".to_string(),
+                attachments: Vec::new()
+            }
+        );
+        assert_eq!(entries[2].id, "live-2");
     }
 
     #[test]
     fn live_stream_chunks_update_blocks_in_place() {
         let mut stream = LiveStream::default();
-        stream.start();
+        stream.start(None, None, None);
         stream.apply_chunk(&json!({"type": "block-start", "index": 0, "blockType": "reasoning"}));
         stream.apply_chunk(&json!({"type": "reasoning-delta", "index": 0, "text": "Need "}));
         stream.apply_chunk(&json!({"type": "reasoning-delta", "index": 0, "text": "inspect"}));
@@ -1010,26 +1890,236 @@ mod tests {
         stream.apply_chunk(&json!({"type": "text-delta", "index": 2, "text": "now."}));
 
         assert!(stream.is_active());
+        let entries = stream.entries();
+        assert_eq!(entries.len(), 3);
         assert_eq!(
-            stream.entries(),
-            vec![
-                Entry::Thinking {
-                    id: "live-0".to_string(),
-                    text: "Need inspect".to_string()
-                },
-                Entry::Tool(ToolCall {
-                    id: Some("call-1".to_string()),
-                    name: "pwsh".to_string(),
-                    arguments: r#"{"command":"dir"}"#.to_string(),
-                    result: None,
-                }),
-                Entry::Assistant {
-                    id: "live-2".to_string(),
-                    text: "Checking now.".to_string()
-                },
-            ]
+            entries[0].kind,
+            EntryKind::Thinking {
+                text: "Need inspect".to_string()
+            }
+        );
+        assert_eq!(
+            entries[1].kind,
+            EntryKind::Tool(ToolCall {
+                id: Some("call-1".to_string()),
+                name: "pwsh".to_string(),
+                arguments: r#"{"command":"dir"}"#.to_string(),
+                result: None,
+            })
+        );
+        assert_eq!(
+            entries[2].kind,
+            EntryKind::Assistant {
+                text: "Checking now.".to_string(),
+                attachments: Vec::new(),
+            }
         );
         stream.finish();
         assert!(!stream.is_active());
+    }
+
+    #[test]
+    fn turns_carry_steps_usage_and_a_terminal_marker() {
+        let mut entries = Vec::new();
+        for event in [
+            json!({"type":"turn/start","time":1000,"data":{"turn":4}}),
+            json!({"type":"agent/inbox/spliced","time":1010,"data":{"target":"next-turn","inserted":[{"id":"u1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"hello"}]}]}}),
+            json!({"type":"user/message","time":1020,"data":{"id":"u1","source":{"kind":"user"},"content":[{"type":"text","text":"hello"}]}}),
+            json!({"type":"assistant/message","time":1300,"data":{"turn":4,"step":1,"usage":{"inputTokens":100,"outputTokens":20,"cacheReadTokens":900,"cacheWriteTokens":0,"totalTokens":1020},"message":{"id":"a1","content":[{"type":"reasoning","text":"plan"},{"type":"text","text":"done"}]}}}),
+            json!({"type":"turn/end","time":1400,"data":{"turn":4,"reason":{"kind":"completed"}}}),
+        ] {
+            apply_event(&mut entries, &event);
+        }
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].kind, EntryKind::TurnStart);
+        assert_eq!(entries[1].turn, Some(4));
+        assert_eq!(entries[1].id, "u1");
+        assert_eq!(
+            entries[1].kind,
+            EntryKind::User {
+                text: "hello".to_string(),
+                attachments: Vec::new()
+            }
+        );
+        assert_eq!(entries[2].step, Some(1));
+        assert_eq!(entries[2].id, "a1");
+        assert_eq!(entries[2].usage.map(|usage| usage.total()), Some(1020));
+        assert_eq!(
+            entries[3].kind,
+            EntryKind::Assistant {
+                text: "done".to_string(),
+                attachments: Vec::new()
+            }
+        );
+        assert_eq!(
+            entries[4].kind,
+            EntryKind::TurnEnd {
+                reason: "completed".to_string()
+            }
+        );
+        assert_eq!(entries[4].time_ms, Some(1400));
+        assert_eq!(
+            entries[2].usage.unwrap_or_default().cache_hit_percent(),
+            Some(90)
+        );
+    }
+
+    #[test]
+    fn queued_human_steering_replaces_itself_until_the_message_commits() {
+        let mut entries = Vec::new();
+        apply_event(
+            &mut entries,
+            &json!({"type":"agent/inbox/spliced","time":10,"data":{"target":"next-step","inserted":[
+                {"id":"u-queue","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"check the test"}]},
+                {"id":"context","role":"user","source":{"kind":"runtime-context"},"content":[{"type":"text","text":"hidden"}]}
+            ]}}),
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].kind,
+            EntryKind::Queued {
+                text: "check the test".to_string(),
+                attachments: Vec::new()
+            }
+        );
+        apply_event(
+            &mut entries,
+            &json!({"type":"agent/inbox/spliced","time":11,"data":{"target":"next-turn","inserted":[
+                {"id":"u-queue","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"check the test"}]}
+            ]}}),
+        );
+        assert_eq!(entries.len(), 1, "the same queued prompt is upserted by id");
+        apply_event(
+            &mut entries,
+            &json!({"type":"user/message","time":12,"data":{"id":"u-queue","source":{"kind":"user"},"content":[{"type":"text","text":"check the test"}]}}),
+        );
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(entries[0].kind, EntryKind::User { .. }));
+        assert_eq!(entries[0].id, "u-queue");
+    }
+
+    #[test]
+    fn health_rows_track_retry_compaction_command_and_approval_lifecycles() {
+        let mut entries = Vec::new();
+        apply_event(
+            &mut entries,
+            &json!({"type":"turn/start","time":1,"data":{"turn":2}}),
+        );
+        apply_event(
+            &mut entries,
+            &json!({"type":"llm/retry","time":2,"data":{"retryId":"r1","turn":2,"step":1,"retry":2,"maxRetries":4,"delayMs":2500,"failure":{"message":"socket closed","code":"TRANSPORT"}}}),
+        );
+        let retry = entries
+            .iter()
+            .find(|entry| entry.id == "retry-r1")
+            .and_then(|entry| match &entry.kind {
+                EntryKind::Notice(notice) => Some(notice),
+                _ => None,
+            });
+        assert!(retry.is_some_and(|notice| notice.level == NoticeLevel::Warning));
+        assert!(retry.is_some_and(
+            |notice| notice.title.contains("2/4") && notice.detail.contains("socket closed")
+        ));
+        apply_event(
+            &mut entries,
+            &json!({"type":"llm/retry-started","time":3,"data":{"retryId":"r1","turn":2,"step":1,"retry":2}}),
+        );
+        assert!(
+            entries
+                .iter()
+                .find(|entry| entry.id == "retry-r1")
+                .is_some_and(|entry| match &entry.kind {
+                    EntryKind::Notice(notice) =>
+                        notice.level == NoticeLevel::Info && notice.title.contains("started"),
+                    _ => false,
+                })
+        );
+
+        apply_event(
+            &mut entries,
+            &json!({"type":"compaction/start","time":4,"data":{"compactionId":"c1","turn":2}}),
+        );
+        apply_event(
+            &mut entries,
+            &json!({"type":"compaction/summary","time":5,"data":{"compactionId":"c1","turn":2,"summary":[{"type":"text","text":"## Handoff\n\nkept context"}]}}),
+        );
+        apply_event(
+            &mut entries,
+            &json!({"type":"compaction/end","time":6,"data":{"compactionId":"c1","turn":2}}),
+        );
+        assert!(
+            entries
+                .iter()
+                .find(|entry| entry.id == "compaction-c1")
+                .is_some_and(|entry| match &entry.kind {
+                    EntryKind::Notice(notice) =>
+                        notice.title.starts_with("Compaction complete")
+                            && notice.detail.contains("kept context"),
+                    _ => false,
+                })
+        );
+
+        apply_event(
+            &mut entries,
+            &json!({"type":"command/run","time":7,"data":{"commandId":"cmd1","name":"permission","args":" danger-full-access"}}),
+        );
+        apply_event(
+            &mut entries,
+            &json!({"type":"command/done","time":8,"data":{"commandId":"cmd1","kind":"success","text":"preset danger-full-access"}}),
+        );
+        assert!(
+            entries
+                .iter()
+                .find(|entry| entry.id == "command-cmd1")
+                .is_some_and(|entry| match &entry.kind {
+                    EntryKind::Notice(notice) =>
+                        notice.title.contains("/permission") && notice.detail.contains("preset"),
+                    _ => false,
+                })
+        );
+
+        apply_event(
+            &mut entries,
+            &json!({"type":"approval/asked","time":9,"data":{"id":"ap1","toolName":"pwsh","reason":"needs network"}}),
+        );
+        apply_event(
+            &mut entries,
+            &json!({"type":"approval/decided","time":10,"data":{"id":"ap1","outcome":"denied"}}),
+        );
+        assert!(
+            entries
+                .iter()
+                .find(|entry| entry.id == "approval-ap1")
+                .is_some_and(|entry| match &entry.kind {
+                    EntryKind::Notice(notice) =>
+                        notice.level == NoticeLevel::Warning && notice.detail.contains("denied"),
+                    _ => false,
+                })
+        );
+    }
+
+    #[test]
+    fn attachments_keep_their_kind_name_and_size() {
+        let mut entries = Vec::new();
+        apply_event(
+            &mut entries,
+            &json!({"type":"user/message","data":{"id":"u1","source":{"kind":"user"},"content":[
+                {"type":"text","text":"look at this"},
+                {"type":"image","attachment":{"attachmentId":"sha256:abc","mediaType":"image/png","width":1197,"height":264,"bytes":59962,"name":"Screenshot.png"}},
+                {"type":"file","attachment":{"attachmentId":"sha256:def","mediaType":"application/pdf","bytes":140191,"name":"report.pdf"}}
+            ]}}),
+        );
+        let EntryKind::User { text, attachments } = &entries[0].kind else {
+            assert!(matches!(entries[0].kind, EntryKind::User { .. }));
+            return;
+        };
+        assert_eq!(text, "look at this");
+        assert_eq!(attachments.len(), 2);
+        assert_eq!(attachments[0].kind, AttachmentKind::Image);
+        assert_eq!(attachments[0].name, "Screenshot.png");
+        assert_eq!(attachments[0].width, Some(1197));
+        assert_eq!(attachments[0].id.as_deref(), Some("sha256:abc"));
+        assert_eq!(attachments[1].kind, AttachmentKind::File);
+        assert_eq!(attachments[1].bytes, Some(140191));
     }
 }
