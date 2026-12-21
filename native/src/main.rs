@@ -63,7 +63,12 @@ fn main() -> eframe::Result<()> {
         Box::new(move |context| {
             launch::install(&context.egui_ctx, &meta, dark);
             apply_controls(&context.egui_ctx);
-            Ok(Box::new(App::new(meta, prefs, paths)))
+            Ok(Box::new(App::new(
+                meta,
+                prefs,
+                paths,
+                context.egui_ctx.clone(),
+            )))
         }),
     )
 }

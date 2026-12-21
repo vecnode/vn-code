@@ -12,13 +12,12 @@ publish = false
 vn-core = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-core" }
 vn-platform = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-platform" }
 vn-shell = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-shell" }
-vn-ui = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-ui" }
+vn-ui = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1ddb960a33cf0df087b9c30", package = "vn-ui", features = ["markdown"] }
 command-group = { version = "5.0.1", features = ["with-tokio"] }
 serde_json = "1"
 ruzstd = "0.9.1"
-# The web attach reader (Comms modal). Pinned to the attach PR until that
-# adapter is released.
-deepseek-harness-sdk = { git = "https://github.com/vecnode/dsh-rust-sdk", rev = "18d2c92f569a40767f70919b06f3eed36e82193d", features = ["attach"] }
+# The web attach reader (Comms conversation follower), from the latest release.
+deepseek-harness-sdk = { version = "0.2.6", features = ["attach"] }
 egui = "0.37.0"
 eframe = { version = "0.37.0", default-features = false, features = [
     "default_fonts",

@@ -20,10 +20,9 @@ tree and carries its source, but nothing in the pack launches it. The root
 - **Pin the dependencies.** `vn-core` sits at the modal title-bar, draggable and
   resizable modal commit from
   [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on main, just after tag
-  `v0.5.8`; `deepseek-harness-sdk` sits at the web-attach commit from
-  [dsh-rust-sdk#41](https://github.com/42ch-dev/dsh-rust-sdk/pull/41). Move both to
-  release tags when those changes are released. Update the pins and `Cargo.lock`
-  deliberately.
+  `v0.5.8`; `deepseek-harness-sdk` is the released `0.2.6` from crates.io with
+  its `attach` feature, the first release that carries the web `session/follow`
+  adapter. Update the pins and `Cargo.lock` deliberately.
 - **No script launchers.** The app launches the pinned DSH web command directly
   with Node (`node <dsh>/lib/bin.js web --no-open [--port]`). It synchronizes the
   web profile in Rust (`profile.rs`: manifest, bundle links, skills) and opens
