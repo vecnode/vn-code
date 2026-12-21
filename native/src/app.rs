@@ -213,13 +213,18 @@ impl CommsFollow {
                 || (self.at_bottom && self.scrolled_revision != self.revision))
     }
 
-    /// The Comms page drew its transcript and requested the tail.
-    fn mark_drawn(&mut self, has_content: bool) {
+    /// The Comms page drew its transcript and reported whether it requested
+    /// the tail and whether the viewport actually landed there. A follow that
+    /// is still settling (egui animates scroll, and a thumbnail can change row
+    /// height a frame later) stays pending until the measurement confirms it.
+    fn mark_drawn(&mut self, has_content: bool, followed: bool, at_bottom: bool) {
         self.visible_last_frame = true;
         self.scrolled_revision = self.revision;
-        if has_content {
+        if has_content && at_bottom {
             self.pending_initial_pin = false;
             self.jump_requested = false;
+        } else if followed {
+            self.pending_initial_pin = true;
         }
     }
 
@@ -1406,12 +1411,17 @@ impl PageState<'_> {
                             .truncate(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add(
+                        let search = ui.add(
                             TextEdit::singleline(&mut comms_ui.search)
                                 .id(search_id)
                                 .desired_width(210.0)
                                 .hint_text("Search transcript…"),
                         );
+                        if search.has_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Escape))
+                        {
+                            comms_ui.search.clear();
+                        }
                         if !comms_ui.search.is_empty()
                             && ui.small_button("×").on_hover_text("Clear search").clicked()
                         {
@@ -1529,7 +1539,10 @@ impl PageState<'_> {
                 let at_bottom_now = offset >= max_scroll - 2.0;
                 scroll_metrics = Some((content_height, viewport_height, offset, at_bottom_now));
 
-                if at_bottom_now || visible_rows.is_empty() {
+                // A follow request is applied to the scroll area during this
+                // frame; the measured offset can still be the previous one.
+                // Never show the jump button on the frame that is pinning.
+                if follow || at_bottom_now || visible_rows.is_empty() {
                     return;
                 }
                 let label = if unseen > 0 {
@@ -1565,9 +1578,13 @@ impl PageState<'_> {
             self.comms_follow.request_jump();
             ui.ctx().request_repaint();
         }
-        self.comms_follow.mark_drawn(has_content);
         self.comms_follow
-            .observe_rows(rendered_row_count, follow || !has_content || at_bottom);
+            .mark_drawn(has_content, follow, at_bottom || !has_content);
+        self.comms_follow
+            .observe_rows(rendered_row_count, at_bottom || !has_content);
+        if follow && !at_bottom && has_content {
+            ui.ctx().request_repaint();
+        }
         actions
     }
     fn access_page(&mut self, ui: &mut Ui) -> Vec<Action> {
@@ -2518,65 +2535,76 @@ fn show_notice_row(
     let (color, icon) = notice_colors(notice, palette);
     let has_detail = !notice.detail.trim().is_empty();
     let preview = notice_preview(&notice.detail);
-    let header = ui.horizontal(|ui| {
-        if has_detail {
-            let _ = collapse.show_toggle_button(ui, paint_default_icon);
-        } else {
-            ui.add_space(18.0);
-        }
-        trace_icon(ui, icon, color);
-        toggle |= ui
-            .add(
-                Label::new(
-                    RichText::new(&notice.title)
-                        .size(11.5)
-                        .strong()
-                        .color(color),
-                )
-                .sense(Sense::click()),
-            )
-            .clicked();
-        if !preview.is_empty() {
-            toggle |= ui
-                .add(
-                    Label::new(
-                        RichText::new(format!("· {preview}"))
-                            .size(11.0)
-                            .color(palette.text_3),
-                    )
-                    .truncate()
-                    .sense(Sense::click()),
-                )
-                .clicked();
-        }
-    });
-    if toggle && has_detail {
-        collapse.toggle(ui);
-    }
-    show_entry_origin(ui, entry, ctx.source, palette);
-    if has_detail {
-        collapse.show_body_indented(&header.response, ui, |ui| {
-            Frame::new()
-                .fill(palette.surface_2)
-                .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(6)
-                .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(
+    let fill = match notice.level {
+        NoticeLevel::Info => palette.accent_bg,
+        NoticeLevel::Warning => palette.warn_bg,
+        NoticeLevel::Error => palette.danger_bg,
+    };
+    Frame::new()
+        .fill(fill)
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let header = ui.horizontal(|ui| {
+                if has_detail {
+                    let _ = collapse.show_toggle_button(ui, paint_default_icon);
+                } else {
+                    ui.add_space(18.0);
+                }
+                trace_icon(ui, icon, color);
+                toggle |= ui
+                    .add(
                         Label::new(
-                            RichText::new(&notice.detail)
+                            RichText::new(&notice.title)
                                 .size(11.5)
-                                .color(palette.text_2),
+                                .strong()
+                                .color(color),
                         )
-                        .wrap()
-                        .selectable(true),
-                    );
+                        .sense(Sense::click()),
+                    )
+                    .clicked();
+                if !preview.is_empty() {
+                    toggle |= ui
+                        .add(
+                            Label::new(
+                                RichText::new(format!("· {preview}"))
+                                    .size(11.0)
+                                    .color(palette.text_3),
+                            )
+                            .truncate()
+                            .sense(Sense::click()),
+                        )
+                        .clicked();
+                }
+            });
+            if toggle && has_detail {
+                collapse.toggle(ui);
+            }
+            show_entry_origin(ui, entry, ctx.source, palette);
+            if has_detail {
+                collapse.show_body_indented(&header.response, ui, |ui| {
+                    Frame::new()
+                        .fill(palette.surface_2)
+                        .stroke(Stroke::new(1.0, palette.border))
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&notice.detail)
+                                        .size(11.5)
+                                        .color(palette.text_2),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
                 });
+            }
         });
-    }
 }
-
 fn show_assistant_row(
     ui: &mut Ui,
     index: usize,
@@ -3282,7 +3310,12 @@ mod tests {
             follow.should_follow(true),
             "the first opening pins the tail"
         );
-        follow.mark_drawn(true);
+        follow.mark_drawn(true, true, false);
+        assert!(
+            follow.should_follow(true),
+            "a follow that has not reached the bottom yet stays pending"
+        );
+        follow.mark_drawn(true, true, true);
         follow.observe_rows(10, true);
         assert!(
             !follow.should_follow(true),
@@ -3294,7 +3327,7 @@ mod tests {
             follow.should_follow(true),
             "a new message follows while the view is at the bottom"
         );
-        follow.mark_drawn(true);
+        follow.mark_drawn(true, true, true);
         follow.observe_rows(11, true);
         follow.observe_rows(11, false);
         follow.content_changed();
@@ -3307,14 +3340,14 @@ mod tests {
             3,
             "rows arriving while scrolled away are counted as unseen"
         );
-        follow.mark_drawn(true);
+        follow.mark_drawn(true, false, false);
         follow.observe_rows(14, true);
         follow.content_changed();
         assert!(
             follow.should_follow(true),
             "returning to the bottom resumes tail-follow"
         );
-        follow.mark_drawn(true);
+        follow.mark_drawn(true, true, true);
         follow.observe_rows(15, true);
 
         follow.observe_rows(15, false);
@@ -3323,7 +3356,12 @@ mod tests {
             follow.should_follow(true),
             "Jump to latest requests a tail pin even while scrolled up"
         );
-        follow.mark_drawn(true);
+        follow.mark_drawn(true, true, false);
+        assert!(
+            follow.should_follow(true),
+            "the jump stays pending until the bottom is measured"
+        );
+        follow.mark_drawn(true, true, true);
         follow.observe_rows(16, true);
         assert!(
             !follow.should_follow(true),
@@ -3336,7 +3374,7 @@ mod tests {
             "returning to the Comms screen starts at the tail"
         );
 
-        follow.mark_drawn(true);
+        follow.mark_drawn(true, true, true);
         follow.observe_rows(16, true);
         follow.observe_rows(16, false);
         follow.session_changed();
