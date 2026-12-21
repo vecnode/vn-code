@@ -16,6 +16,8 @@ vn-ui = { git = "https://github.com/vecnode/vn-core", rev = "8f771353e5d75a5dc1d
 command-group = { version = "5.0.1", features = ["with-tokio"] }
 serde_json = "1"
 ruzstd = "0.9.1"
+# Decoding local DSH attachment objects into bounded, off-thread previews.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # The web attach reader (Comms conversation follower), from the latest release.
 deepseek-harness-sdk = { version = "0.2.6", features = ["attach"] }
 egui = "0.37.0"

@@ -15,6 +15,7 @@ mod app;
 mod comms;
 mod live_comms;
 mod look;
+mod previews;
 mod profile;
 mod web_worker;
 

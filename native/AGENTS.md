@@ -11,10 +11,11 @@ tree and carries its source, but nothing in the pack launches it. The root
   `expect`, and `panic` outside tests.
 - **Never run a launcher wait or attach read on the frame thread.** `web_worker.rs`
   owns the web launcher's process tree and its Tokio runtime; `live_comms.rs` owns
-  the SDK web-attach runtime; `comms.rs` owns the session-log reader. The egui
-  thread only sends `Command`s and polls `Event`s. Dropping the window must send
-  `Shutdown` and join every supervisor, so the owned launcher tree is force-closed
-  before the process exits.
+  the SDK web-attach runtime; `comms.rs` owns the session-log reader; `previews.rs`
+  owns local attachment reads and thumbnail decoding. The egui thread only sends
+  `Command`s and polls `Event`s. Dropping the window must send `Shutdown` and join
+  every supervisor, so the owned launcher tree is force-closed before the process
+  exits.
 - **The worker boundary is the contract.** Do not add an `.await`, a blocking
   channel receive, or a process spawn to `app.rs`.
 - **Pin the dependencies.** `vn-core` sits at the modal title-bar, draggable and

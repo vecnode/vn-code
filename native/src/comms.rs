@@ -142,11 +142,10 @@ impl Usage {
     /// The share of prompt accounting served from the provider cache.
     pub(crate) fn cache_hit_percent(&self) -> Option<u32> {
         let prompt = self.input_tokens + self.cache_read_tokens + self.cache_write_tokens;
-        if prompt == 0 {
-            None
-        } else {
-            Some(((self.cache_read_tokens.saturating_mul(100)) / prompt) as u32)
-        }
+        self.cache_read_tokens
+            .saturating_mul(100)
+            .checked_div(prompt)
+            .map(|value| value as u32)
     }
 
     /// Fold another assistant message's accounting into a turn total.
@@ -696,7 +695,7 @@ fn apply_assistant_message(entries: &mut Vec<Entry>, event: &Value, time_ms: Opt
                     text: String::new(),
                     attachments,
                 },
-                id: message_id,
+                id: message_id.clone(),
                 turn,
                 step,
                 time_ms,
@@ -704,10 +703,18 @@ fn apply_assistant_message(entries: &mut Vec<Entry>, event: &Value, time_ms: Opt
             });
         }
     }
-    if let Some(usage) = usage
-        && let Some(first) = entries.get_mut(start)
-    {
-        first.usage = Some(usage);
+    if let Some(usage) = usage {
+        let target = if entries
+            .get(start)
+            .is_some_and(|entry| entry.id == message_id)
+        {
+            Some(start)
+        } else {
+            entries.iter().rposition(|entry| entry.id == message_id)
+        };
+        if let Some(first) = target.and_then(|index| entries.get_mut(index)) {
+            first.usage = Some(usage);
+        }
     }
 }
 
@@ -899,15 +906,9 @@ fn apply_compaction(
         ),
         CompactionPhase::Summary => {
             let summary = text_blocks(data.get("summary"));
-            let preview = summary
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or("Checkpoint saved")
-                .trim()
-                .to_string();
             if let Some(notice) = find_notice_mut(entries, &id) {
                 notice.title = "Compaction checkpoint saved".to_string();
-                notice.detail = summary.clone();
+                notice.detail = summary;
             } else {
                 push_notice(
                     entries,
@@ -920,27 +921,10 @@ fn apply_compaction(
                     time_ms,
                 );
             }
-            if let Some(notice) = find_notice_mut(entries, &format!("compaction-{compaction_id}")) {
-                notice.title = format!("Compaction checkpoint saved · {preview}");
-            }
         }
         CompactionPhase::End => {
             if let Some(notice) = find_notice_mut(entries, &id) {
-                if notice.title.starts_with("Compaction checkpoint saved") {
-                    let preview = notice
-                        .title
-                        .split(" · ")
-                        .nth(1)
-                        .unwrap_or_default()
-                        .to_string();
-                    notice.title = if preview.is_empty() {
-                        "Compaction complete".to_string()
-                    } else {
-                        format!("Compaction complete · {preview}")
-                    };
-                } else {
-                    notice.title = "Compaction complete".to_string();
-                }
+                notice.title = "Compaction complete".to_string();
             } else {
                 push_notice(
                     entries,

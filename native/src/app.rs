@@ -35,6 +35,7 @@ use crate::comms::{
 };
 use crate::live_comms::{AttachWorker, Command as AttachCommand, Event as AttachEvent};
 use crate::look;
+use crate::previews::{Event as PreviewEvent, PreviewWorker};
 use crate::web_worker::{Command as WebCommand, Event as WebEvent, WebWorker};
 
 /// Keep each in-memory diagnostic log bounded.
@@ -352,6 +353,72 @@ impl MarkdownCache {
     }
 }
 
+/// One decoded image thumbnail held as an egui texture.
+enum PreviewSlot {
+    Ready(egui::TextureHandle),
+    Failed,
+}
+
+/// Frame-thread cache for off-thread attachment previews. Attachment ids are
+/// content-addressed, so a texture never becomes stale for a different image.
+#[derive(Default)]
+struct PreviewCache {
+    slots: BTreeMap<String, PreviewSlot>,
+    requested: BTreeSet<String>,
+}
+
+impl PreviewCache {
+    fn drain(&mut self, worker: &PreviewWorker, ctx: &egui::Context) {
+        while let Some(event) = worker.try_recv() {
+            match event {
+                PreviewEvent::Loaded {
+                    id,
+                    width,
+                    height,
+                    pixels,
+                } => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [width as usize, height as usize],
+                        pixels.as_slice(),
+                    );
+                    let texture = ctx.load_texture(
+                        format!("vn-code-attachment-{id}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.slots.insert(id, PreviewSlot::Ready(texture));
+                }
+                PreviewEvent::Failed { id } => {
+                    self.slots.insert(id, PreviewSlot::Failed);
+                }
+            }
+        }
+    }
+
+    /// The texture for an image attachment, queueing one worker request the
+    /// first time its id is drawn. Missing or non-image references stay chips.
+    fn texture(
+        &mut self,
+        worker: &PreviewWorker,
+        attachment: &Attachment,
+    ) -> Option<egui::TextureHandle> {
+        if attachment.kind != AttachmentKind::Image {
+            return None;
+        }
+        let id = attachment.id.as_deref()?;
+        if let Some(slot) = self.slots.get(id) {
+            return match slot {
+                PreviewSlot::Ready(texture) => Some(texture.clone()),
+                PreviewSlot::Failed => None,
+            };
+        }
+        if self.requested.insert(id.to_string()) {
+            worker.request(id);
+        }
+        None
+    }
+}
+
 /// The live SDK attach view of the running web harness's session.
 #[derive(Debug, Default)]
 struct LiveComms {
@@ -414,6 +481,8 @@ pub(crate) struct App {
     comms_active: bool,
     comms_ui: CommsUiState,
     markdown_cache: MarkdownCache,
+    previews: PreviewCache,
+    preview_worker: PreviewWorker,
     access: AccessState,
     access_active: bool,
     last_comms_refresh: Option<Instant>,
@@ -435,8 +504,11 @@ impl App {
         // inherits the Low token, so neither the app nor DSH can write AppData,
         // TEMP or the harness home. Tell the person before the confusing EPERM.
         let low_integrity = paths.read_only || !writable(&npm_cache);
+        let dsh_home = crate::web_worker::repository_root()
+            .and_then(|root| crate::web_worker::resolve_home(&root, &paths));
         let comms_worker = CommsWorker::spawn(paths.clone());
         let web_worker = WebWorker::spawn(paths);
+        let preview_worker = PreviewWorker::spawn(dsh_home, ctx.clone());
         let attach_worker = AttachWorker::spawn(ctx);
         let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
         Self {
@@ -452,6 +524,8 @@ impl App {
             comms_active: false,
             comms_ui: CommsUiState::default(),
             markdown_cache: MarkdownCache::default(),
+            previews: PreviewCache::default(),
+            preview_worker,
             access: AccessState::default(),
             access_active: false,
             last_comms_refresh: None,
@@ -806,6 +880,7 @@ impl App {
 
     fn frame(&mut self, ui: &mut Ui) {
         self.drain_events();
+        self.previews.drain(&self.preview_worker, ui.ctx());
         // The shared theme leaves egui's grey optional-fill on plain buttons;
         // re-state the palette's surfaces after every chrome theme apply.
         look::apply_controls(ui.ctx());
@@ -833,6 +908,8 @@ impl App {
             comms_follow: &mut self.comms_follow,
             comms_ui: &mut self.comms_ui,
             markdown_cache: &mut self.markdown_cache,
+            previews: &mut self.previews,
+            preview_worker: &self.preview_worker,
         };
         let output: FrameOutput<Pane, Action> = self
             .chrome
@@ -1135,6 +1212,8 @@ struct PageState<'a> {
     comms_follow: &'a mut CommsFollow,
     comms_ui: &'a mut CommsUiState,
     markdown_cache: &'a mut MarkdownCache,
+    previews: &'a mut PreviewCache,
+    preview_worker: &'a PreviewWorker,
 }
 
 impl PageState<'_> {
@@ -1277,14 +1356,12 @@ impl PageState<'_> {
                 filter.accepts(entry) && (query.is_empty() || entry_matches_query(entry, &query))
             })
             .collect();
-        let summaries = summarize_turns(entries, &stream_entries);
+        let summaries = summarize_turns(entries, &stream_entries, live_active);
         let rendered_row_count = visible_rows
             .iter()
             .filter(|(_, entry, _)| {
                 entry.turn.is_none_or(|turn| {
-                    !(summaries
-                        .get(&turn)
-                        .is_some_and(|summary| summary.completed)
+                    !(summaries.get(&turn).is_some_and(|summary| !summary.active)
                         && self.comms_ui.hidden_work_turns.contains(&turn)
                         && entry.is_work_detail())
                 })
@@ -1299,6 +1376,8 @@ impl PageState<'_> {
         let unseen = self.comms_follow.unseen_rows(rendered_row_count);
         let comms_ui = &mut *self.comms_ui;
         let markdown_cache = &mut *self.markdown_cache;
+        let previews = &mut *self.previews;
+        let preview_worker = self.preview_worker;
         let mut scroll_metrics = None;
         let mut jump_clicked = false;
         Frame::new()
@@ -1404,6 +1483,8 @@ impl PageState<'_> {
                                 palette: &palette,
                                 source: &source,
                                 markdown_cache,
+                                previews,
+                                preview_worker,
                             };
                             let mut last_turn: Option<u64> = None;
                             for (index, entry, is_stream) in &visible_rows {
@@ -1421,7 +1502,7 @@ impl PageState<'_> {
                                         last_turn = Some(turn);
                                     }
                                     if let Some(summary) = summaries.get(&turn)
-                                        && summary.completed
+                                        && !summary.active
                                         && comms_ui.hidden_work_turns.contains(&turn)
                                         && entry.is_work_detail()
                                     {
@@ -1479,9 +1560,7 @@ impl PageState<'_> {
                         }
                     });
             });
-        let (content_height, viewport_height, offset, at_bottom) =
-            scroll_metrics.unwrap_or((0.0, 0.0, 0.0, true));
-        let _ = (content_height, viewport_height, offset);
+        let at_bottom = scroll_metrics.is_none_or(|(_, _, _, at_bottom)| at_bottom);
         if jump_clicked {
             self.comms_follow.request_jump();
             ui.ctx().request_repaint();
@@ -1991,11 +2070,14 @@ struct RowContext<'a, 's> {
     palette: &'a Palette,
     source: &'a TranscriptSource<'s>,
     markdown_cache: &'a mut MarkdownCache,
+    previews: &'a mut PreviewCache,
+    preview_worker: &'a PreviewWorker,
 }
 
 fn summarize_turns(
     entries: &[CommsEntry],
     stream_entries: &[CommsEntry],
+    live_active: bool,
 ) -> BTreeMap<u64, TurnSummary> {
     let mut summaries: BTreeMap<u64, TurnSummary> = BTreeMap::new();
     for entry in entries.iter().chain(stream_entries) {
@@ -2026,7 +2108,7 @@ fn summarize_turns(
         .map(|(turn, _)| *turn)
         .max();
     for (turn, summary) in &mut summaries {
-        summary.active = Some(*turn) == latest && !summary.completed;
+        summary.active = live_active && Some(*turn) == latest && !summary.completed;
     }
     summaries.retain(|_, summary| summary.rows > 0);
     summaries
@@ -2126,7 +2208,7 @@ fn show_turn_header(
                             .color(palette.text_3),
                     );
                 }
-                if summary.completed {
+                if !summary.active {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let hidden = hidden_work.contains(&turn);
                         let label = if hidden { "Show work" } else { "Hide work" };
@@ -2217,6 +2299,8 @@ fn show_user_row(
     ctx: &mut RowContext<'_, '_>,
 ) {
     let palette = ctx.palette;
+    let previews = &mut *ctx.previews;
+    let preview_worker = ctx.preview_worker;
     let mut frame = Frame::new()
         .fill(if queued {
             palette.surface_2
@@ -2249,12 +2333,18 @@ fn show_user_row(
         }
         if !attachments.is_empty() {
             ui.add_space(5.0);
-            show_attachments(ui, attachments, palette);
+            show_attachments(ui, attachments, palette, previews, preview_worker);
         }
     });
 }
 
-fn show_attachments(ui: &mut Ui, attachments: &[Attachment], palette: &Palette) {
+fn show_attachments(
+    ui: &mut Ui,
+    attachments: &[Attachment],
+    palette: &Palette,
+    previews: &mut PreviewCache,
+    worker: &PreviewWorker,
+) {
     ui.horizontal_wrapped(|ui| {
         for attachment in attachments {
             let (icon, name) = match attachment.kind {
@@ -2262,29 +2352,65 @@ fn show_attachments(ui: &mut Ui, attachments: &[Attachment], palette: &Palette) 
                 AttachmentKind::File => (Icon::Document, attachment.name.as_str()),
             };
             let detail = attachment_detail(attachment);
-            let chip = Frame::new()
-                .fill(palette.surface_3)
-                .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(5)
-                .inner_margin(Margin::symmetric(7, 3))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        trace_icon(ui, icon, palette.text_3);
-                        ui.label(
-                            RichText::new(comms_preview(name, 44))
-                                .size(11.0)
-                                .color(palette.text_2),
-                        );
-                        if !detail.is_empty() {
-                            ui.label(
-                                RichText::new(format!("· {detail}"))
-                                    .size(10.5)
-                                    .color(palette.text_4),
+            let texture = previews.texture(worker, attachment);
+            let response = if let Some(texture) = texture {
+                Frame::new()
+                    .fill(palette.surface_3)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(6)
+                    .inner_margin(Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.add(
+                                egui::Image::from_texture((texture.id(), texture.size_vec2()))
+                                    .max_size(egui::vec2(280.0, 170.0))
+                                    .corner_radius(4),
                             );
-                        }
-                    });
-                });
-            chip.response.on_hover_text(format!(
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                trace_icon(ui, icon, palette.text_3);
+                                ui.label(
+                                    RichText::new(comms_preview(name, 44))
+                                        .size(11.0)
+                                        .color(palette.text_2),
+                                );
+                                if !detail.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!("· {detail}"))
+                                            .size(10.5)
+                                            .color(palette.text_4),
+                                    );
+                                }
+                            });
+                        });
+                    })
+                    .response
+            } else {
+                Frame::new()
+                    .fill(palette.surface_3)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(5)
+                    .inner_margin(Margin::symmetric(7, 3))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            trace_icon(ui, icon, palette.text_3);
+                            ui.label(
+                                RichText::new(comms_preview(name, 44))
+                                    .size(11.0)
+                                    .color(palette.text_2),
+                            );
+                            if !detail.is_empty() {
+                                ui.label(
+                                    RichText::new(format!("· {detail}"))
+                                        .size(10.5)
+                                        .color(palette.text_4),
+                                );
+                            }
+                        });
+                    })
+                    .response
+            };
+            response.on_hover_text(format!(
                 "{}\n{}",
                 attachment.name,
                 if detail.is_empty() {
@@ -2363,6 +2489,16 @@ fn notice_colors(notice: &crate::comms::Notice, palette: &Palette) -> (Color32, 
     (color, icon)
 }
 
+fn notice_preview(detail: &str) -> String {
+    let text = detail
+        .lines()
+        .map(|line| line.trim().trim_start_matches('#').trim())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    comms_preview(&text, 72)
+}
+
 fn show_notice_row(
     ui: &mut Ui,
     index: usize,
@@ -2381,7 +2517,7 @@ fn show_notice_row(
     let mut toggle = false;
     let (color, icon) = notice_colors(notice, palette);
     let has_detail = !notice.detail.trim().is_empty();
-    let preview = comms_preview(&notice.detail.lines().collect::<Vec<_>>().join(" "), 72);
+    let preview = notice_preview(&notice.detail);
     let header = ui.horizontal(|ui| {
         if has_detail {
             let _ = collapse.show_toggle_button(ui, paint_default_icon);
@@ -2452,6 +2588,8 @@ fn show_assistant_row(
 ) {
     let palette = ctx.palette;
     let source = ctx.source;
+    let previews = &mut *ctx.previews;
+    let preview_worker = ctx.preview_worker;
     let state_key = if entry.id().is_empty() {
         format!("row-{index}")
     } else {
@@ -2521,7 +2659,7 @@ fn show_assistant_row(
                     if !text.trim().is_empty() {
                         ui.add_space(6.0);
                     }
-                    show_attachments(ui, attachments, palette);
+                    show_attachments(ui, attachments, palette, previews, preview_worker);
                 }
             });
     });
@@ -3102,6 +3240,24 @@ mod tests {
         }
     }
 
+    fn turned(
+        kind: EntryKind,
+        id: &str,
+        turn: u64,
+        step: Option<u64>,
+        time_ms: u64,
+        usage: Option<Usage>,
+    ) -> CommsEntry {
+        CommsEntry {
+            kind,
+            id: id.to_string(),
+            turn: Some(turn),
+            step,
+            time_ms: Some(time_ms),
+            usage,
+        }
+    }
+
     #[test]
     fn the_rail_is_runtime_comms_access_in_order() {
         assert_eq!(Pane::ALL, &[Pane::Runtime, Pane::Comms, Pane::Access]);
@@ -3188,6 +3344,113 @@ mod tests {
             follow.should_follow(true),
             "a new conversation pins its first content"
         );
+    }
+
+    #[test]
+    fn turn_summaries_count_steps_tokens_cache_and_duration() {
+        let usage = Usage {
+            input_tokens: 200,
+            output_tokens: 100,
+            cache_read_tokens: 800,
+            total_tokens: 1_100,
+            ..Default::default()
+        };
+        let entries = vec![
+            turned(EntryKind::TurnStart, "turn-1-start", 1, None, 1_000, None),
+            turned(
+                EntryKind::Assistant {
+                    text: "first".to_string(),
+                    attachments: Vec::new(),
+                },
+                "a1",
+                1,
+                Some(1),
+                1_200,
+                Some(usage),
+            ),
+            turned(
+                EntryKind::Tool(ToolCall {
+                    id: Some("c1".to_string()),
+                    name: "read".to_string(),
+                    arguments: "{}".to_string(),
+                    result: None,
+                }),
+                "c1",
+                1,
+                Some(1),
+                1_500,
+                None,
+            ),
+            turned(
+                EntryKind::TurnEnd {
+                    reason: "completed".to_string(),
+                },
+                "turn-1-end",
+                1,
+                None,
+                5_000,
+                None,
+            ),
+            turned(EntryKind::TurnStart, "turn-2-start", 2, None, 6_000, None),
+            turned(
+                EntryKind::Thinking {
+                    text: "still working".to_string(),
+                },
+                "a2",
+                2,
+                Some(1),
+                6_500,
+                None,
+            ),
+        ];
+        let summaries = summarize_turns(&entries, &[], true);
+        let first = &summaries[&1];
+        assert_eq!(first.steps.len(), 1);
+        assert_eq!(first.rows, 2);
+        assert_eq!(first.usage.total(), 1_100);
+        assert!(first.completed && !first.active);
+        assert_eq!(turn_metrics(first), "1 step · 1.1k tok · 80% cache · 4.0s");
+        let second = &summaries[&2];
+        assert!(second.active && !second.completed);
+        assert!(!summarize_turns(&entries, &[], false)[&2].active);
+    }
+
+    #[test]
+    fn filters_and_search_find_the_right_rows() {
+        let user = row(
+            EntryKind::User {
+                text: "Inspect the retry".to_string(),
+                attachments: Vec::new(),
+            },
+            "u1",
+        );
+        let thinking = row(
+            EntryKind::Thinking {
+                text: "Maybe inspect the sandbox".to_string(),
+            },
+            "a1",
+        );
+        let tool = row(
+            EntryKind::Tool(ToolCall {
+                id: Some("c1".to_string()),
+                name: "pwsh".to_string(),
+                arguments: r#"{"command":"cargo test"}"#.to_string(),
+                result: Some(crate::comms::ToolResult {
+                    text: "failed assertion".to_string(),
+                    is_error: true,
+                }),
+            }),
+            "c1",
+        );
+        assert!(CommsFilter::Replies.accepts(&user));
+        assert!(!CommsFilter::Replies.accepts(&tool));
+        assert!(CommsFilter::Think.accepts(&thinking));
+        assert!(CommsFilter::Tools.accepts(&tool));
+        assert!(CommsFilter::Issues.accepts(&tool));
+        assert!(!CommsFilter::Issues.accepts(&user));
+        assert!(entry_matches_query(&tool, "cargo test"));
+        assert!(entry_matches_query(&user, "retry"));
+        assert!(!entry_matches_query(&tool, "workspace clean"));
     }
 
     #[test]
