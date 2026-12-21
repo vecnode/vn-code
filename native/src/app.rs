@@ -1,16 +1,20 @@
 //! The egui window: a thin, non-blocking control surface over the web harness.
 //!
 //! Nothing here awaits a launcher or holds a process handle. Each frame drains
-//! worker events, reads the lock-free runtime status, draws the Runtime page
-//! and its modals, and sends commands. The supervisor thread owns all async I/O
-//! and the harness process tree.
+//! worker events, reads the lock-free runtime status, draws the Runtime and
+//! Comms screens plus the Log and Setup modals, and sends commands. The
+//! supervisor thread owns all async I/O and the harness process tree.
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use deepseek_harness_sdk::SessionSummary;
+use egui::collapsing_header::{CollapsingState, paint_default_icon};
 use egui::{
-    Align, Color32, Frame, Label, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit,
+    Align, Color32, Frame, Label, Layout, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit,
     TextStyle, Ui,
 };
 use vn_core::notice::Notice;
@@ -18,14 +22,16 @@ use vn_platform::paths::Paths;
 use vn_shell::chrome::{Chrome, FrameOutput, ShellEvent, View};
 use vn_shell::meta::AppMeta;
 use vn_shell::prefs::Prefs;
+use vn_shell::screen::Screen;
 use vn_ui::icons::Icon;
 use vn_ui::labels::Labels;
+use vn_ui::markdown;
 use vn_ui::modal;
-use vn_ui::theme::{Palette, palette};
+use vn_ui::theme::{self, Palette, palette};
 
 use crate::comms::{
-    Command as CommsCommand, CommsWorker, Event as CommsEvent, Message as CommsMessage,
-    Role as CommsRole,
+    Command as CommsCommand, CommsWorker, Entry as CommsEntry, Event as CommsEvent, LiveStream,
+    ToolCall, ToolState,
 };
 use crate::live_comms::{AttachWorker, Command as AttachCommand, Event as AttachEvent};
 use crate::look;
@@ -34,33 +40,57 @@ use crate::web_worker::{Command as WebCommand, Event as WebEvent, WebWorker};
 /// Keep each in-memory diagnostic log bounded.
 const LOG_LIMIT: usize = 2_000;
 
-/// The native app's single page: Log and Setup are modals in the page header.
+/// The native app's screens: Log and Setup stay modals on the Runtime screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pane {
     Runtime,
+    Comms,
+    Access,
 }
 
 impl vn_shell::screen::Screen for Pane {
-    const ALL: &'static [Self] = &[Self::Runtime];
+    const ALL: &'static [Self] = &[Self::Runtime, Self::Comms, Self::Access];
 
     fn slug(self) -> &'static str {
-        "runtime"
+        match self {
+            Self::Runtime => "runtime",
+            Self::Comms => "comms",
+            Self::Access => "access",
+        }
     }
 
     fn label(self) -> &'static str {
-        "Runtime"
+        match self {
+            Self::Runtime => "Runtime",
+            Self::Comms => "Comms",
+            Self::Access => "Access",
+        }
     }
 
     fn subtitle(self) -> &'static str {
-        "Start and stop the web harness."
+        match self {
+            Self::Runtime => "Start and stop the web harness.",
+            Self::Comms => "Follow the agent's thinking, tool calls and replies in real time.",
+            Self::Access => {
+                "Where DSH runs and the workspaces and conversations this session can reach."
+            }
+        }
     }
 
     fn icon(self) -> Icon {
-        Icon::Activity
+        match self {
+            Self::Runtime => Icon::Activity,
+            Self::Comms => Icon::Spark,
+            Self::Access => Icon::Shield,
+        }
     }
 
     fn fills_width(self) -> bool {
-        false
+        matches!(self, Self::Comms | Self::Access)
+    }
+
+    fn shows_header(self) -> bool {
+        !matches!(self, Self::Comms)
     }
 }
 
@@ -69,7 +99,7 @@ impl vn_shell::screen::Screen for Pane {
 enum Action {
     Start,
     Stop,
-    OpenComms,
+    RefreshComms,
     OpenLog,
     OpenSetup,
 }
@@ -111,18 +141,107 @@ struct WebState {
 
 #[derive(Debug, Default)]
 struct CommsState {
-    open: bool,
     loading: bool,
-    messages: Vec<CommsMessage>,
+    entries: Vec<CommsEntry>,
     session_id: Option<String>,
+    workspace: Option<String>,
     error: Option<String>,
 }
 
 impl CommsState {
     fn reset(&mut self) {
-        self.messages.clear();
+        self.entries.clear();
         self.session_id = None;
+        self.workspace = None;
         self.error = None;
+    }
+}
+
+/// The Comms screen's tail-follow state. The transcript is forced to its last
+/// row when it opens or switches conversation; afterwards new content follows
+/// only while the scroll area is already at the bottom. Scrolling up keeps the
+/// person's anchor, and scrolling back down resumes the tail anchor.
+#[derive(Debug)]
+struct CommsFollow {
+    visible_last_frame: bool,
+    revision: u64,
+    scrolled_revision: u64,
+    at_bottom: bool,
+    pending_initial_pin: bool,
+}
+
+impl Default for CommsFollow {
+    fn default() -> Self {
+        Self {
+            visible_last_frame: false,
+            revision: 0,
+            scrolled_revision: 0,
+            at_bottom: true,
+            pending_initial_pin: false,
+        }
+    }
+}
+
+impl CommsFollow {
+    /// Mark the transcript as changed by worker events or a cleared session.
+    fn content_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// A different conversation was selected, so its first content pins again.
+    fn session_changed(&mut self) {
+        self.pending_initial_pin = true;
+    }
+
+    /// Whether this frame must pin the scroll area to its last row.
+    fn should_follow(&self, has_content: bool) -> bool {
+        has_content
+            && (!self.visible_last_frame
+                || self.pending_initial_pin
+                || (self.at_bottom && self.scrolled_revision != self.revision))
+    }
+
+    /// The Comms page drew its transcript and requested the tail.
+    fn mark_drawn(&mut self, has_content: bool) {
+        self.visible_last_frame = true;
+        self.scrolled_revision = self.revision;
+        if has_content {
+            self.pending_initial_pin = false;
+        }
+    }
+
+    /// Record whether the transcript's viewport ended at its last row.
+    fn set_at_bottom(&mut self, at_bottom: bool) {
+        self.at_bottom = at_bottom;
+    }
+
+    /// The person is on another screen; the next Comms render starts at the end.
+    fn mark_hidden(&mut self) {
+        self.visible_last_frame = false;
+    }
+}
+
+/// Parsed Markdown cached by transcript row, so a populated Comms screen does
+/// not re-parse every stable row on every frame.
+#[derive(Debug, Default)]
+struct MarkdownCache {
+    rows: BTreeMap<usize, (String, Arc<Vec<markdown::Block>>)>,
+}
+
+impl MarkdownCache {
+    fn blocks(&mut self, row: usize, text: &str) -> Arc<Vec<markdown::Block>> {
+        if let Some((cached, blocks)) = self.rows.get(&row)
+            && cached == text
+        {
+            return blocks.clone();
+        }
+        let blocks = Arc::new(markdown::parse(text));
+        self.rows.insert(row, (text.to_owned(), blocks.clone()));
+        blocks
+    }
+
+    fn clear(&mut self) {
+        self.rows.clear();
     }
 }
 
@@ -131,10 +250,19 @@ impl CommsState {
 struct LiveComms {
     connected: bool,
     session_id: Option<String>,
-    messages: Vec<CommsMessage>,
-    /// The web client's process-local assistant text while it is streaming.
-    live: Option<String>,
+    workspace: Option<String>,
+    entries: Vec<CommsEntry>,
+    /// The process-local assistant blocks while a step is streaming.
+    stream: LiveStream,
     error: Option<String>,
+}
+
+/// The `session/list` snapshot the Access page renders: every conversation and
+/// workspace the running web harness lets this app see.
+#[derive(Debug, Default)]
+struct AccessState {
+    sessions: Vec<SessionSummary>,
+    loaded: bool,
 }
 
 impl Default for WebState {
@@ -175,6 +303,11 @@ pub(crate) struct App {
     web: WebState,
     comms: CommsState,
     live_comms: LiveComms,
+    comms_follow: CommsFollow,
+    comms_active: bool,
+    markdown_cache: MarkdownCache,
+    access: AccessState,
+    access_active: bool,
     last_comms_refresh: Option<Instant>,
     log_open: bool,
     setup_open: bool,
@@ -183,7 +316,7 @@ pub(crate) struct App {
 
 impl App {
     /// Build the window state and start the web-harness supervisor thread.
-    pub(crate) fn new(meta: AppMeta, prefs: Prefs, paths: Paths) -> Self {
+    pub(crate) fn new(meta: AppMeta, prefs: Prefs, paths: Paths, ctx: egui::Context) -> Self {
         // One-time DSH provisioning (only when no matching package exists on
         // the machine) uses npm's CLI directly. Give it a cache this app owns
         // instead of the shared one every other npm process writes.
@@ -196,7 +329,7 @@ impl App {
         let low_integrity = paths.read_only || !writable(&npm_cache);
         let comms_worker = CommsWorker::spawn(paths.clone());
         let web_worker = WebWorker::spawn(paths);
-        let attach_worker = AttachWorker::spawn();
+        let attach_worker = AttachWorker::spawn(ctx);
         let chrome = Chrome::new(meta, Pane::Runtime, prefs.value());
         Self {
             chrome,
@@ -207,6 +340,11 @@ impl App {
             web: WebState::default(),
             comms: CommsState::default(),
             live_comms: LiveComms::default(),
+            comms_follow: CommsFollow::default(),
+            comms_active: false,
+            markdown_cache: MarkdownCache::default(),
+            access: AccessState::default(),
+            access_active: false,
             last_comms_refresh: None,
             log_open: false,
             setup_open: false,
@@ -266,15 +404,35 @@ impl App {
     }
 
     fn accept_attach(&mut self, event: AttachEvent) {
+        let mut content_changed = false;
         match event {
-            AttachEvent::Connected { session_id } => {
+            AttachEvent::Connected {
+                session_id,
+                workspace,
+            } => {
                 self.live_comms.connected = true;
                 self.live_comms.session_id = Some(session_id);
-                self.live_comms.messages.clear();
-                self.live_comms.live = None;
+                self.live_comms.workspace = workspace;
+                self.live_comms.entries.clear();
+                self.live_comms.stream = LiveStream::default();
                 self.live_comms.error = None;
+                self.markdown_cache.clear();
+                self.comms_follow.session_changed();
+                content_changed = true;
             }
-            AttachEvent::Frame { frame } => apply_attach_frame(&mut self.live_comms, frame),
+            AttachEvent::Frame { frame } => {
+                apply_attach_frame(&mut self.live_comms, frame);
+                content_changed = true;
+            }
+            AttachEvent::Access { sessions } => {
+                self.access.sessions = sessions;
+                self.access.loaded = true;
+            }
+            AttachEvent::Waiting => {
+                self.live_comms = LiveComms::default();
+                self.markdown_cache.clear();
+                content_changed = true;
+            }
             AttachEvent::Error { message } => {
                 self.live_comms.connected = false;
                 self.live_comms.error = Some(message);
@@ -282,6 +440,9 @@ impl App {
             AttachEvent::Disconnected => {
                 self.live_comms.connected = false;
             }
+        }
+        if content_changed {
+            self.comms_follow.content_changed();
         }
     }
 
@@ -299,6 +460,8 @@ impl App {
     fn reset_attach(&mut self) {
         self.web.token = None;
         self.live_comms = LiveComms::default();
+        self.access = AccessState::default();
+        self.comms_follow.content_changed();
         let _ = self.attach_worker.send(AttachCommand::Disconnect);
     }
 
@@ -306,12 +469,20 @@ impl App {
         match event {
             CommsEvent::Loaded {
                 session_id,
-                messages,
+                entries,
             } => {
-                self.comms.messages = messages;
+                let switched = self.comms.session_id.as_deref() != Some(session_id.as_str());
+                self.comms.entries = entries;
                 self.comms.session_id = Some(session_id);
+                self.comms.workspace = crate::web_worker::repository_root()
+                    .map(|root| root.to_string_lossy().into_owned());
                 self.comms.error = None;
                 self.comms.loading = false;
+                self.markdown_cache.clear();
+                if switched {
+                    self.comms_follow.session_changed();
+                }
+                self.comms_follow.content_changed();
             }
             CommsEvent::Unchanged => {
                 self.comms.loading = false;
@@ -319,6 +490,8 @@ impl App {
             CommsEvent::Empty => {
                 self.comms.reset();
                 self.comms.loading = false;
+                self.markdown_cache.clear();
+                self.comms_follow.content_changed();
             }
             CommsEvent::Error { message } => {
                 self.comms.error = Some(message);
@@ -500,14 +673,9 @@ impl App {
         match action {
             Action::Start => self.start_web(),
             Action::Stop => self.stop_web(),
-            Action::OpenComms => {
-                self.comms.open = true;
-                self.log_open = false;
-                self.setup_open = false;
+            Action::RefreshComms => {
                 self.refresh_comms();
-                if !self.live_comms.connected {
-                    self.refresh_attach();
-                }
+                self.refresh_attach();
             }
             Action::OpenLog => {
                 self.log_open = true;
@@ -546,8 +714,14 @@ impl App {
             notice,
         };
 
-        let web = &mut self.web;
-        let mut page = PageState { web };
+        let mut page = PageState {
+            web: &mut self.web,
+            comms: &self.comms,
+            live_comms: &self.live_comms,
+            access: &self.access,
+            comms_follow: &mut self.comms_follow,
+            markdown_cache: &mut self.markdown_cache,
+        };
         let output: FrameOutput<Pane, Action> = self
             .chrome
             .show(ui, &view, &mut |ui, pane| page.show(ui, pane));
@@ -560,14 +734,29 @@ impl App {
         for action in output.actions {
             self.handle(action);
         }
+        let on_comms = self.chrome.screen_slug() == "comms";
+        let on_access = self.chrome.screen_slug() == "access";
+        if on_comms && !self.comms_active {
+            self.refresh_comms();
+            if !self.live_comms.connected {
+                self.refresh_attach();
+            }
+        }
+        if on_access && !self.access_active && !self.live_comms.connected {
+            self.refresh_attach();
+        }
+        self.comms_active = on_comms;
+        self.access_active = on_access;
+        if !on_comms {
+            self.comms_follow.mark_hidden();
+        }
         // The chrome applies the shared theme at the top of its frame; restore
         // the button fills before the modals and the next frame draw.
         look::apply_controls(ui.ctx());
 
         self.show_log_modal(ui.ctx());
         self.show_setup_modal(ui.ctx());
-        self.show_comms_modal(ui.ctx());
-        if self.comms.open
+        if on_comms
             && !self.comms.loading
             && self
                 .last_comms_refresh
@@ -592,7 +781,7 @@ impl App {
         } else {
             Duration::from_millis(500)
         };
-        if self.comms.open {
+        if on_comms || on_access {
             interval = interval.min(Duration::from_millis(500));
         }
         ui.ctx().request_repaint_after(interval);
@@ -744,189 +933,6 @@ impl App {
         );
         self.setup_open = !shown.closed;
     }
-
-    fn show_comms_modal(&mut self, ctx: &egui::Context) {
-        if !self.comms.open {
-            return;
-        }
-        let palette = palette(ctx);
-        let live = &self.live_comms;
-        let log = &self.comms;
-        let live_active = live.connected || !live.messages.is_empty() || live.live.is_some();
-        let messages: &[CommsMessage] = if live_active {
-            &live.messages
-        } else {
-            &log.messages
-        };
-        let live_text = if live_active {
-            live.live.as_deref().filter(|text| !text.is_empty())
-        } else {
-            None
-        };
-        let transcript = {
-            let mut text = messages
-                .iter()
-                .map(|message| {
-                    let who = match message.role {
-                        CommsRole::User => "YOU",
-                        CommsRole::Assistant => "AI",
-                    };
-                    format!("{who}:\n{}", message.text)
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            if let Some(reply) = live_text {
-                if !text.is_empty() {
-                    text.push_str("\n\n");
-                }
-                text.push_str("AI:\n");
-                text.push_str(reply);
-            }
-            text
-        };
-        let session_id = if live_active {
-            live.session_id.as_deref()
-        } else {
-            log.session_id.as_deref()
-        };
-        let session_label = session_id.map_or_else(
-            || "no session yet".to_string(),
-            |id| {
-                format!(
-                    "{} · session {id}",
-                    if live_active {
-                        "live attach"
-                    } else {
-                        "session log"
-                    }
-                )
-            },
-        );
-        let error = if live_active {
-            live.error.as_deref()
-        } else {
-            log.error.as_deref()
-        }
-        .map(str::to_string);
-        let live_error = if live_active {
-            None
-        } else {
-            live.error.as_deref().map(str::to_string)
-        };
-        let loading = if live_active { false } else { log.loading };
-        let empty_text = if live_active {
-            "Waiting for the live session snapshot…"
-        } else if loading {
-            "Reading the current web session…"
-        } else if error.is_some() {
-            ""
-        } else {
-            "No web session messages yet. Open a chat in the browser, then refresh."
-        };
-        let footer = if live_active {
-            "Live over the SDK attach adapter: user and assistant text, including streaming. \
-             Reasoning and tool calls are not rendered."
-        } else {
-            "Read from the web session log: committed user and assistant text only."
-        };
-        let mut refresh = false;
-        let shown = modal::show_with(
-            ctx,
-            "vn-code-comms",
-            "Comms — current session",
-            modal::Size::fixed(760.0, 520.0),
-            &Labels::ENGLISH,
-            |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("Refresh").clicked() {
-                        refresh = true;
-                    }
-                    if ui
-                        .add_enabled(!transcript.is_empty(), egui::Button::new("Copy all"))
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(transcript.clone());
-                    }
-                    if loading {
-                        ui.spinner();
-                    }
-                    ui.add(
-                        Label::new(RichText::new(session_label).small().color(palette.text_3))
-                            .truncate(),
-                    );
-                });
-                if let Some(error) = &error {
-                    ui.label(RichText::new(error).color(palette.danger));
-                }
-                if let Some(error) = &live_error {
-                    ui.label(
-                        RichText::new(format!("Live attach unavailable: {error}"))
-                            .small()
-                            .color(palette.warn),
-                    );
-                }
-                ui.separator();
-                ui.label(RichText::new(footer).small().color(palette.text_4));
-                ui.add_space(4.0);
-                // One line per message until the person opens it: a long session then
-                // reads as a list instead of printing every answer into the dialog.
-                ScrollArea::vertical()
-                    .id_salt("vn-code-comms-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if messages.is_empty() && live_text.is_none() {
-                            ui.label(RichText::new(empty_text).color(palette.text_3));
-                            return;
-                        }
-                        for (index, message) in messages.iter().enumerate() {
-                            let color = match message.role {
-                                CommsRole::User => palette.accent,
-                                CommsRole::Assistant => palette.ok,
-                            };
-                            let summary = comms_summary(message.role, &message.text, false);
-                            egui::CollapsingHeader::new(
-                                RichText::new(summary).size(12.0).color(color),
-                            )
-                            .id_salt(("vn-code-comms-message", index))
-                            .default_open(false)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(&message.text)
-                                            .size(12.0)
-                                            .color(palette.text_2),
-                                    )
-                                    .wrap()
-                                    .selectable(true),
-                                );
-                            });
-                        }
-                        if let Some(reply) = live_text {
-                            let summary = comms_summary(CommsRole::Assistant, reply, true);
-                            egui::CollapsingHeader::new(
-                                RichText::new(summary).size(12.0).color(palette.ok),
-                            )
-                            .id_salt("vn-code-comms-streaming")
-                            .default_open(false)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(reply).size(12.0).color(palette.text_2),
-                                    )
-                                    .wrap()
-                                    .selectable(true),
-                                );
-                            });
-                        }
-                    });
-            },
-        );
-        self.comms.open = !shown.closed;
-        if refresh {
-            self.refresh_comms();
-            self.refresh_attach();
-        }
-    }
 }
 
 impl eframe::App for App {
@@ -944,14 +950,12 @@ impl eframe::App for App {
 fn apply_attach_frame(live: &mut LiveComms, frame: serde_json::Value) {
     match frame.get("type").and_then(serde_json::Value::as_str) {
         Some("snapshot") => {
-            live.messages.clear();
-            live.live = None;
+            live.entries.clear();
+            live.stream = LiveStream::default();
             if let Some(records) = frame.get("records").and_then(serde_json::Value::as_array) {
                 for record in records {
-                    if let Some(event) = record.get("event")
-                        && let Some(message) = crate::comms::message_from_event(event)
-                    {
-                        live.messages.push(message);
+                    if let Some(event) = record.get("event") {
+                        crate::comms::apply_event(&mut live.entries, event);
                     }
                 }
             }
@@ -959,59 +963,69 @@ fn apply_attach_frame(live: &mut LiveComms, frame: serde_json::Value) {
                 .pointer("/assistantStream/activeAttempt/stream")
                 .and_then(serde_json::Value::as_array)
             {
-                let text = crate::comms::stream_text(stream);
-                if !text.is_empty() {
-                    live.live = Some(text);
-                }
+                live.stream.apply_baseline(stream);
             }
         }
         Some("event") => {
-            if let Some(event) = frame.get("event")
-                && let Some(message) = crate::comms::message_from_event(event)
-            {
-                let assistant = message.role == CommsRole::Assistant;
-                live.messages.push(message);
-                if assistant {
-                    live.live = None;
+            if let Some(event) = frame.get("event") {
+                crate::comms::apply_event(&mut live.entries, event);
+                if matches!(
+                    event.get("type").and_then(serde_json::Value::as_str),
+                    Some("assistant/message" | "assistant/attempt")
+                ) {
+                    live.stream.clear();
                 }
             }
         }
         Some("assistant-stream") => {
             if let Some(stream_frame) = frame.get("frame") {
                 match stream_frame.get("type").and_then(serde_json::Value::as_str) {
-                    Some("start") => live.live = Some(String::new()),
+                    Some("start") => live.stream.start(),
                     Some("chunk") => {
-                        let mut text = live.live.take().unwrap_or_default();
                         if let Some(chunk) = stream_frame.get("chunk") {
-                            crate::comms::append_chunk_text(&mut text, chunk);
+                            live.stream.apply_chunk(chunk);
                         }
-                        live.live = Some(text);
                     }
-                    Some("end") => live.live = None,
+                    Some("end") => {
+                        if stream_frame
+                            .pointer("/outcome/kind")
+                            .and_then(serde_json::Value::as_str)
+                            == Some("abandoned")
+                        {
+                            live.stream.clear();
+                        } else {
+                            live.stream.finish();
+                        }
+                    }
                     _ => {}
                 }
             }
         }
         _ => {}
     }
-    if live.messages.len() > 500 {
-        let drop = live.messages.len() - 500;
-        live.messages.drain(..drop);
-    }
 }
 
-/// The page body. It borrows the web state while the chrome is borrowed
-/// separately by [`App::frame`].
+/// The page bodies. They borrow the state the chrome does not own; the chrome
+/// itself is borrowed separately by [`App::frame`].
 struct PageState<'a> {
     web: &'a mut WebState,
+    comms: &'a CommsState,
+    live_comms: &'a LiveComms,
+    access: &'a AccessState,
+    comms_follow: &'a mut CommsFollow,
+    markdown_cache: &'a mut MarkdownCache,
 }
 
 impl PageState<'_> {
-    fn show(&mut self, ui: &mut Ui, _pane: Pane) -> Vec<Action> {
+    fn show(&mut self, ui: &mut Ui, pane: Pane) -> Vec<Action> {
         // Runs after the chrome has applied the shared theme in this frame, so
         // the page's own buttons never paint the default grey for a frame.
         look::apply_controls(ui.ctx());
-        self.runtime(ui)
+        match pane {
+            Pane::Runtime => self.runtime(ui),
+            Pane::Comms => self.comms_page(ui),
+            Pane::Access => self.access_page(ui),
+        }
     }
 
     fn runtime(&mut self, ui: &mut Ui) -> Vec<Action> {
@@ -1032,9 +1046,6 @@ impl PageState<'_> {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Runtime").small().color(palette.text_4));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Comms").clicked() {
-                    actions.push(Action::OpenComms);
-                }
                 if ui.button("Setup").clicked() {
                     actions.push(Action::OpenSetup);
                 }
@@ -1044,6 +1055,378 @@ impl PageState<'_> {
             });
         });
         ui.add_space(10.0);
+    }
+
+    fn comms_page(&mut self, ui: &mut Ui) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let palette = palette(ui.ctx());
+        page_heading(ui, Pane::Comms.label(), Pane::Comms.subtitle(), &palette);
+        let live = self.live_comms;
+        let log = self.comms;
+        let live_active = live.connected || !live.entries.is_empty() || !live.stream.is_empty();
+        let entries: &[CommsEntry] = if live_active {
+            &live.entries
+        } else {
+            &log.entries
+        };
+        let stream_entries = if live_active {
+            live.stream.entries()
+        } else {
+            Vec::new()
+        };
+        let streaming = live_active && live.stream.is_active();
+        let has_content = !entries.is_empty() || !stream_entries.is_empty();
+        let session_id = if live_active {
+            live.session_id.as_deref()
+        } else {
+            log.session_id.as_deref()
+        };
+        let session_label = session_id.map_or_else(
+            || "no session yet".to_string(),
+            |id| {
+                format!(
+                    "{} · session {id}",
+                    if live_active {
+                        "live attach"
+                    } else {
+                        "session log"
+                    }
+                )
+            },
+        );
+        let workspace = if live_active {
+            live.workspace.as_deref()
+        } else {
+            log.workspace.as_deref()
+        }
+        .unwrap_or("—");
+        let source = TranscriptSource {
+            workspace,
+            conversation: session_id.unwrap_or("—"),
+        };
+        let error = if live_active {
+            live.error.as_deref()
+        } else {
+            log.error.as_deref()
+        }
+        .map(str::to_string);
+        let live_error = if live_active {
+            None
+        } else {
+            live.error.as_deref().map(str::to_string)
+        };
+        let loading = if live_active { false } else { log.loading };
+        let empty_text = if live_active {
+            if streaming {
+                "The agent is starting. Waiting for the first block…"
+            } else {
+                "Connected. Waiting for agent activity…"
+            }
+        } else if loading {
+            "Reading the current web session…"
+        } else if error.is_some() {
+            ""
+        } else {
+            "No web session activity yet. Open a chat in the browser, then refresh."
+        };
+        let footer = if live_active {
+            "Live attach · thinking and tool calls update as they stream. Read-only."
+        } else {
+            "Session log · thinking, tool calls and results from committed events. Read-only."
+        };
+        ui.horizontal(|ui| {
+            if ui.button("Refresh").clicked() {
+                actions.push(Action::RefreshComms);
+            }
+            if ui
+                .add_enabled(has_content, egui::Button::new("Copy all"))
+                .clicked()
+            {
+                ui.ctx()
+                    .copy_text(comms_transcript(entries, &stream_entries));
+            }
+            if loading || streaming {
+                ui.spinner();
+            }
+            ui.add(
+                Label::new(RichText::new(session_label).small().color(palette.text_3)).truncate(),
+            );
+        });
+        if let Some(error) = &error {
+            ui.label(RichText::new(error).color(palette.danger));
+        }
+        if let Some(error) = &live_error {
+            ui.label(
+                RichText::new(format!("Live attach unavailable: {error}"))
+                    .small()
+                    .color(palette.warn),
+            );
+        }
+        ui.separator();
+        ui.label(RichText::new(footer).small().color(palette.text_4));
+        ui.add_space(4.0);
+
+        let follow = self.comms_follow.should_follow(has_content);
+        let markdown_cache = &mut *self.markdown_cache;
+        let scroll_output = ScrollArea::vertical()
+            .id_salt("vn-code-comms-scroll")
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if !has_content {
+                    ui.label(RichText::new(empty_text).color(palette.text_3));
+                } else {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let mut row_ctx = RowContext {
+                        palette: &palette,
+                        source: &source,
+                        markdown_cache,
+                    };
+                    for (index, entry) in entries.iter().enumerate() {
+                        show_comms_entry(ui, index, entry, false, &mut row_ctx);
+                    }
+                    let offset = entries.len();
+                    for (index, entry) in stream_entries.iter().enumerate() {
+                        show_comms_entry(ui, offset + index, entry, streaming, &mut row_ctx);
+                    }
+                }
+                if follow {
+                    ui.scroll_to_cursor(Some(Align::BOTTOM));
+                }
+            });
+        let max_scroll =
+            (scroll_output.content_size.y - scroll_output.inner_rect.height()).max(0.0);
+        let at_bottom = scroll_output.state.clamped_offset().y >= max_scroll - 2.0;
+        self.comms_follow.mark_drawn(has_content);
+        self.comms_follow
+            .set_at_bottom(follow || !has_content || at_bottom);
+        actions
+    }
+
+    fn access_page(&mut self, ui: &mut Ui) -> Vec<Action> {
+        let palette = palette(ui.ctx());
+        let repo = self
+            .web
+            .repo
+            .clone()
+            .or_else(|| {
+                crate::web_worker::repository_root().map(|root| root.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "—".to_string());
+        let home = self.web.home.clone().unwrap_or_else(|| "~/.dsh".into());
+        let profile = Path::new(&home)
+            .join("profiles")
+            .join("web")
+            .display()
+            .to_string();
+        let sessions_dir = Path::new(&home).join("sessions").display().to_string();
+        let controls = [
+            ("Workspace", repo),
+            ("DSH home", home),
+            ("Web profile", profile),
+            ("Sessions", sessions_dir),
+            (
+                "DSH pin",
+                self.web.version.clone().unwrap_or_else(|| "—".into()),
+            ),
+            (
+                "DSH runtime",
+                self.web.runtime.clone().unwrap_or_else(|| "—".into()),
+            ),
+            (
+                "Loopback",
+                self.web
+                    .address
+                    .clone()
+                    .unwrap_or_else(|| "not running".into()),
+            ),
+        ];
+
+        access_section(ui, "DSH control locations", "", &palette);
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::Grid::new("vn-code-access-controls")
+                    .num_columns(2)
+                    .spacing([20.0, 8.0])
+                    .show(ui, |ui| {
+                        for (label, value) in controls {
+                            ui.label(
+                                RichText::new(label.to_uppercase())
+                                    .size(9.0)
+                                    .color(palette.text_4),
+                            );
+                            ui.add(
+                                Label::new(
+                                    RichText::new(value)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(palette.text_2),
+                                )
+                                .wrap(),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            });
+        ui.add_space(16.0);
+
+        let workspaces = workspace_summaries(&self.access.sessions);
+        access_section(
+            ui,
+            "Workspaces",
+            &format!("{} visible", workspaces.len()),
+            &palette,
+        );
+        if workspaces.is_empty() {
+            access_empty_note(ui, self.access.loaded, "workspaces", &palette);
+        } else {
+            for (workspace, conversations, running) in &workspaces {
+                Frame::new()
+                    .fill(palette.surface_2)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(8)
+                    .inner_margin(Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(workspace)
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(palette.text_2),
+                                )
+                                .truncate(),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{conversations} {}",
+                                        if *conversations == 1 {
+                                            "conversation"
+                                        } else {
+                                            "conversations"
+                                        }
+                                    ))
+                                    .size(11.0)
+                                    .color(palette.text_3),
+                                );
+                                if *running > 0 {
+                                    ui.label(
+                                        RichText::new(format!("{running} running"))
+                                            .size(11.0)
+                                            .color(palette.ok),
+                                    );
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        }
+        ui.add_space(12.0);
+
+        let mut conversations: Vec<&SessionSummary> = self.access.sessions.iter().collect();
+        conversations.sort_by(|left, right| {
+            right
+                .running
+                .cmp(&left.running)
+                .then_with(|| right.updated_at.cmp(&left.updated_at))
+                .then_with(|| left.session_id.cmp(&right.session_id))
+        });
+        access_section(
+            ui,
+            "Conversations",
+            &format!("{} visible", conversations.len()),
+            &palette,
+        );
+        if conversations.is_empty() {
+            access_empty_note(ui, self.access.loaded, "conversations", &palette);
+        } else {
+            for session in conversations {
+                let state = if session.running {
+                    ("running", palette.ok)
+                } else if session.blank {
+                    ("blank", palette.text_3)
+                } else {
+                    ("idle", palette.text_3)
+                };
+                Frame::new()
+                    .fill(palette.surface_2)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(8)
+                    .inner_margin(Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("● {}", state.0))
+                                    .size(11.0)
+                                    .color(state.1),
+                            );
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&session.session_id)
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(palette.text_2),
+                                )
+                                .truncate(),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(relative_age(session.updated_at))
+                                        .size(11.0)
+                                        .color(palette.text_3),
+                                );
+                            });
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            let workspace = session
+                                .cwd
+                                .as_deref()
+                                .filter(|path| !path.trim().is_empty())
+                                .unwrap_or("(no workspace)");
+                            ui.label(
+                                RichText::new(format!("workspace {workspace}"))
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(palette.text_4),
+                            );
+                            if session.parent_session_id.is_some() {
+                                ui.label(RichText::new("subagent").size(11.0).color(palette.tool));
+                            } else {
+                                ui.label(
+                                    RichText::new("root conversation")
+                                        .size(11.0)
+                                        .color(palette.text_3),
+                                );
+                            }
+                            if !session.agent_available {
+                                ui.label(
+                                    RichText::new("agent unavailable")
+                                        .size(11.0)
+                                        .color(palette.warn),
+                                );
+                            }
+                            if session.blank {
+                                ui.label(
+                                    RichText::new("no turns yet")
+                                        .size(11.0)
+                                        .color(palette.text_3),
+                                );
+                            }
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        }
+        Vec::new()
     }
 
     fn web_page(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -1204,6 +1587,99 @@ impl PageState<'_> {
     }
 }
 
+fn access_section(ui: &mut Ui, title: &str, detail: &str, palette: &Palette) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(15.0).strong().color(palette.text));
+        if !detail.is_empty() {
+            ui.label(RichText::new(detail).small().color(palette.text_3));
+        }
+    });
+    ui.add_space(6.0);
+}
+
+fn access_empty_note(ui: &mut Ui, loaded: bool, noun: &str, palette: &Palette) {
+    let message = if loaded {
+        format!("No accessible {noun} were reported by the running web harness.")
+    } else {
+        "Waiting for the running web harness to report what this session can access.".to_string()
+    };
+    Frame::new()
+        .fill(palette.surface_2)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(Label::new(RichText::new(message).size(12.0).color(palette.text_3)).wrap());
+        });
+}
+
+fn workspace_summaries(sessions: &[SessionSummary]) -> Vec<(String, usize, usize)> {
+    let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for session in sessions {
+        let workspace = session
+            .cwd
+            .clone()
+            .filter(|path| !path.trim().is_empty())
+            .unwrap_or_else(|| "(no workspace)".to_string());
+        let entry = counts.entry(workspace).or_insert((0, 0));
+        entry.0 += 1;
+        if session.running {
+            entry.1 += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(workspace, (conversations, running))| (workspace, conversations, running))
+        .collect()
+}
+
+fn relative_age(updated_at_ms: u64) -> String {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        });
+    let seconds = now_ms.saturating_sub(updated_at_ms) / 1_000;
+    if seconds < 45 {
+        "just now".to_string()
+    } else if seconds < 3_600 {
+        format!("{}m ago", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{}h ago", seconds / 3_600)
+    } else {
+        format!("{}d ago", seconds / 86_400)
+    }
+}
+
+/// The shared page heading for a screen that owns its scroll area (Comms).
+/// Matches the shell's page header so both rail screens read as one product.
+fn page_heading(ui: &mut Ui, title: &str, subtitle: &str, palette: &Palette) {
+    ui.add_space(4.0);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.label(
+            RichText::new(title)
+                .size(theme::PAGE_HEADING)
+                .family(vn_ui::fonts::semibold())
+                .color(palette.text),
+        );
+        ui.label(
+            RichText::new(subtitle)
+                .size(theme::PAGE_SUBTITLE)
+                .color(palette.text_3),
+        );
+    });
+    ui.add_space(10.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0, palette.border),
+    );
+    ui.add_space(16.0);
+}
+
 /// True when `dir` exists and accepts a real file write. A Low-integrity
 /// process gets Access Denied here even though the account owns the folder.
 fn writable(dir: &Path) -> bool {
@@ -1215,6 +1691,457 @@ fn writable(dir: &Path) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Where a transcript row came from, repeated under the row.
+struct TranscriptSource<'a> {
+    workspace: &'a str,
+    conversation: &'a str,
+}
+
+struct RowContext<'a, 's> {
+    palette: &'a Palette,
+    source: &'a TranscriptSource<'s>,
+    markdown_cache: &'a mut MarkdownCache,
+}
+
+/// Draw one transcript row: chat text stays readable, while thinking and tool
+/// calls are disclosure rows that open their complete content on click.
+fn show_comms_entry(
+    ui: &mut Ui,
+    index: usize,
+    entry: &CommsEntry,
+    streaming: bool,
+    ctx: &mut RowContext<'_, '_>,
+) {
+    let palette = ctx.palette;
+    let source = ctx.source;
+    match entry {
+        CommsEntry::User { text, .. } => {
+            Frame::new()
+                .fill(palette.accent_bg)
+                .corner_radius(8)
+                .inner_margin(Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new("You")
+                            .size(10.5)
+                            .strong()
+                            .color(palette.accent),
+                    );
+                    ui.add(
+                        Label::new(RichText::new(text).size(13.0).color(palette.text))
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            show_entry_origin(ui, entry, source, palette);
+        }
+        CommsEntry::Assistant { text, .. } => {
+            show_assistant_row(ui, index, entry, text, streaming, ctx);
+        }
+        CommsEntry::Thinking { text, .. } => {
+            show_thinking_row(ui, index, entry, text, streaming, ctx);
+        }
+        CommsEntry::Tool(call) => {
+            show_tool_row(ui, index, entry, call, streaming, ctx);
+        }
+    }
+}
+
+fn show_entry_origin(
+    ui: &mut Ui,
+    entry: &CommsEntry,
+    source: &TranscriptSource,
+    palette: &Palette,
+) {
+    let id = if entry.id().is_empty() {
+        "—"
+    } else {
+        entry.id()
+    };
+    let line = format!(
+        "workspace {}  ·  conversation {}  ·  id {}",
+        source.workspace, source.conversation, id
+    );
+    ui.add(
+        Label::new(
+            RichText::new(line)
+                .size(10.0)
+                .monospace()
+                .color(palette.text_4),
+        )
+        .wrap(),
+    );
+}
+
+fn show_assistant_row(
+    ui: &mut Ui,
+    index: usize,
+    entry: &CommsEntry,
+    text: &str,
+    streaming: bool,
+    ctx: &mut RowContext<'_, '_>,
+) {
+    let palette = ctx.palette;
+    let source = ctx.source;
+    let state_key = if entry.id().is_empty() {
+        format!("row-{index}")
+    } else {
+        entry.id().to_string()
+    };
+    let id = ui.make_persistent_id(("vn-code-comms-assistant", state_key));
+    let mut collapse = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    let mut toggle = false;
+    let lines = line_count(text);
+    let blocks = ctx.markdown_cache.blocks(index, text);
+    let preview = comms_preview(&markdown::plain_text(blocks.as_slice()), 64);
+    let line_label = format!("· {lines} {}", if lines == 1 { "line" } else { "lines" });
+    let header = ui.horizontal(|ui| {
+        let _ = collapse.show_toggle_button(ui, paint_default_icon);
+        trace_icon(ui, Icon::Document, palette.ok);
+        toggle |= ui
+            .add(
+                Label::new(
+                    RichText::new("Assistant")
+                        .size(12.0)
+                        .strong()
+                        .color(palette.ok),
+                )
+                .sense(Sense::click()),
+            )
+            .clicked();
+        let status = if streaming {
+            RichText::new("streaming").size(10.5).color(palette.accent)
+        } else {
+            RichText::new(line_label).size(11.0).color(palette.text_3)
+        };
+        toggle |= ui.add(Label::new(status).sense(Sense::click())).clicked();
+        if !preview.is_empty() {
+            toggle |= ui
+                .add(
+                    Label::new(
+                        RichText::new(format!("· {preview}"))
+                            .size(11.0)
+                            .color(palette.text_3),
+                    )
+                    .truncate()
+                    .sense(Sense::click()),
+                )
+                .clicked();
+        }
+    });
+    if toggle {
+        collapse.toggle(ui);
+    }
+    show_entry_origin(ui, entry, source, palette);
+    collapse.show_body_indented(&header.response, ui, |ui| {
+        Frame::new()
+            .fill(palette.surface_2)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(12, 9))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                markdown::document(ui, blocks.as_slice());
+            });
+    });
+}
+
+fn show_thinking_row(
+    ui: &mut Ui,
+    index: usize,
+    entry: &CommsEntry,
+    text: &str,
+    streaming: bool,
+    ctx: &mut RowContext<'_, '_>,
+) {
+    let palette = ctx.palette;
+    let source = ctx.source;
+    let state_key = if entry.id().is_empty() {
+        format!("row-{index}")
+    } else {
+        entry.id().to_string()
+    };
+    let id = ui.make_persistent_id(("vn-code-comms-thinking", state_key));
+    let mut collapse = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let mut toggle = false;
+    let lines = line_count(text);
+    let blocks = ctx.markdown_cache.blocks(index, text);
+    let preview = comms_preview(&markdown::plain_text(blocks.as_slice()), 64);
+    let line_label = format!("· {lines} {}", if lines == 1 { "line" } else { "lines" });
+    let header = ui.horizontal(|ui| {
+        let _ = collapse.show_toggle_button(ui, paint_default_icon);
+        trace_icon(ui, Icon::Spark, palette.text_3);
+        toggle |= ui
+            .add(
+                Label::new(
+                    RichText::new("Think")
+                        .size(12.0)
+                        .strong()
+                        .color(palette.text_2),
+                )
+                .sense(Sense::click()),
+            )
+            .clicked();
+        let status = if streaming {
+            RichText::new("streaming").size(10.5).color(palette.accent)
+        } else {
+            RichText::new(line_label).size(11.0).color(palette.text_3)
+        };
+        toggle |= ui.add(Label::new(status).sense(Sense::click())).clicked();
+        if !preview.is_empty() {
+            toggle |= ui
+                .add(
+                    Label::new(
+                        RichText::new(format!("· {preview}"))
+                            .size(11.0)
+                            .color(palette.text_3),
+                    )
+                    .truncate()
+                    .sense(Sense::click()),
+                )
+                .clicked();
+        }
+    });
+    if toggle {
+        collapse.toggle(ui);
+    }
+    show_entry_origin(ui, entry, source, palette);
+    collapse.show_body_indented(&header.response, ui, |ui| {
+        Frame::new()
+            .fill(palette.surface_2)
+            .corner_radius(6)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                markdown::document(ui, blocks.as_slice());
+            });
+    });
+}
+
+fn show_tool_row(
+    ui: &mut Ui,
+    index: usize,
+    entry: &CommsEntry,
+    call: &ToolCall,
+    streaming: bool,
+    ctx: &mut RowContext<'_, '_>,
+) {
+    let palette = ctx.palette;
+    let source = ctx.source;
+    let state_key = if entry.id().is_empty() {
+        format!("row-{index}")
+    } else {
+        entry.id().to_string()
+    };
+    let id = ui.make_persistent_id(("vn-code-comms-tool", state_key.as_str()));
+    let mut collapse = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let mut toggle = false;
+    let name = if call.name.trim().is_empty() {
+        "tool"
+    } else {
+        call.name.trim()
+    };
+    let (status_label, status_color) = if streaming {
+        ("streaming", palette.accent)
+    } else {
+        match call.state() {
+            ToolState::Running => ("running", palette.warn),
+            ToolState::Done => ("done", palette.ok),
+            ToolState::Failed => ("failed", palette.danger),
+        }
+    };
+    let preview = comms_preview(&tool_call_preview(&call.arguments), 58);
+    let header = ui.horizontal(|ui| {
+        let _ = collapse.show_toggle_button(ui, paint_default_icon);
+        trace_icon(ui, Icon::Code, palette.tool);
+        toggle |= ui
+            .add(
+                Label::new(
+                    RichText::new("Tool call")
+                        .size(12.0)
+                        .strong()
+                        .color(palette.tool),
+                )
+                .sense(Sense::click()),
+            )
+            .clicked();
+        toggle |= Frame::new()
+            .fill(palette.tool_bg)
+            .stroke(Stroke::new(1.0, palette.tool_border))
+            .corner_radius(4)
+            .inner_margin(Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.set_max_width(280.0);
+                ui.add(
+                    Label::new(
+                        RichText::new(name)
+                            .size(11.5)
+                            .strong()
+                            .monospace()
+                            .color(palette.tool),
+                    )
+                    .truncate()
+                    .sense(Sense::click()),
+                )
+                .clicked()
+            })
+            .inner;
+        toggle |= ui
+            .add(
+                Label::new(
+                    RichText::new(format!("· {status_label}"))
+                        .size(11.0)
+                        .color(status_color),
+                )
+                .sense(Sense::click()),
+            )
+            .clicked();
+        if !preview.is_empty() {
+            toggle |= ui
+                .add(
+                    Label::new(
+                        RichText::new(format!("· {preview}"))
+                            .size(11.0)
+                            .color(palette.text_3),
+                    )
+                    .truncate()
+                    .sense(Sense::click()),
+                )
+                .clicked();
+        }
+    });
+    if toggle {
+        collapse.toggle(ui);
+    }
+    show_entry_origin(ui, entry, source, palette);
+    collapse.show_body_indented(&header.response, ui, |ui| {
+        Frame::new()
+            .fill(palette.surface_2)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(6)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("ARGUMENTS")
+                        .size(10.0)
+                        .strong()
+                        .color(palette.text_4),
+                );
+                ui.add_space(2.0);
+                let arguments = pretty_tool_arguments(&call.arguments);
+                show_comms_code(
+                    ui,
+                    ("vn-code-comms-args", state_key.as_str()),
+                    &arguments,
+                    300.0,
+                    palette,
+                    false,
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("RESULT")
+                            .size(10.0)
+                            .strong()
+                            .color(palette.text_4),
+                    );
+                    if let Some(result) = &call.result {
+                        let lines = if result.text.trim().is_empty() {
+                            1
+                        } else {
+                            line_count(&result.text)
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "· {lines} {}",
+                                if lines == 1 { "line" } else { "lines" }
+                            ))
+                            .size(11.0)
+                            .color(palette.text_3),
+                        );
+                    }
+                });
+                ui.add_space(2.0);
+                match &call.result {
+                    None => {
+                        ui.label(
+                            RichText::new("Waiting for the tool result…")
+                                .size(11.5)
+                                .color(palette.text_3),
+                        );
+                    }
+                    Some(result) => {
+                        let text = if result.text.trim().is_empty() {
+                            "(no text output)"
+                        } else {
+                            result.text.trim_end()
+                        };
+                        show_comms_code(
+                            ui,
+                            ("vn-code-comms-result", state_key.as_str()),
+                            text,
+                            220.0,
+                            palette,
+                            result.is_error,
+                        );
+                    }
+                }
+            });
+    });
+}
+
+fn trace_icon(ui: &mut Ui, icon: Icon, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+    vn_ui::icons::draw(ui.painter(), rect, color, icon);
+}
+
+fn show_comms_code(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    text: &str,
+    max_height: f32,
+    palette: &Palette,
+    error: bool,
+) {
+    let fill = if error {
+        palette.danger_bg
+    } else {
+        palette.surface_3
+    };
+    Frame::new()
+        .fill(fill)
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ScrollArea::vertical()
+                .id_salt(id_salt)
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(
+                        Label::new(
+                            RichText::new(text)
+                                .monospace()
+                                .size(11.0)
+                                .color(palette.text_2),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                });
+        });
+}
+
+fn line_count(text: &str) -> usize {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        .max(1)
 }
 
 /// A single-line preview of a message: whitespace collapses and long text is cut with
@@ -1245,31 +2172,86 @@ fn comms_preview(text: &str, max_chars: usize) -> String {
     result
 }
 
-/// The collapsed row for one Comms message: who wrote it, how many lines, and a short
-/// preview. Reading the whole message is one click away.
-fn comms_summary(role: CommsRole, text: &str, streaming: bool) -> String {
-    let who = match role {
-        CommsRole::User => "YOU",
-        CommsRole::Assistant => "AI",
-    };
-    let lines = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count()
-        .max(1);
-    let preview = comms_preview(text, 64);
-    let mut summary = format!(
-        "{who} · {lines} {}",
-        if lines == 1 { "line" } else { "lines" }
-    );
-    if streaming {
-        summary.push_str(" · streaming");
+/// The most useful one-line hint for a tool call, without printing its whole
+/// argument JSON in the collapsed row.
+fn tool_call_preview(arguments: &str) -> String {
+    let trimmed = arguments.trim();
+    if trimmed.is_empty() {
+        return String::new();
     }
-    if !preview.is_empty() {
-        summary.push_str(" · ");
-        summary.push_str(&preview);
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        for key in [
+            "description",
+            "command",
+            "file_path",
+            "path",
+            "query",
+            "pattern",
+            "name",
+        ] {
+            if let Some(text) = value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+            {
+                return text.to_string();
+            }
+        }
+        if let Some(text) = value
+            .as_array()
+            .and_then(|array| array.iter().find_map(serde_json::Value::as_str))
+        {
+            return text.to_string();
+        }
     }
-    summary
+    arguments.to_string()
+}
+
+fn pretty_tool_arguments(arguments: &str) -> String {
+    let trimmed = arguments.trim();
+    if trimmed.is_empty() {
+        return "(no arguments)".to_string();
+    }
+    serde_json::from_str::<serde_json::Value>(trimmed)
+        .ok()
+        .and_then(|value| serde_json::to_string_pretty(&value).ok())
+        .unwrap_or_else(|| arguments.trim_end().to_string())
+}
+
+fn comms_transcript(entries: &[CommsEntry], stream_entries: &[CommsEntry]) -> String {
+    entries
+        .iter()
+        .chain(stream_entries.iter())
+        .map(comms_entry_transcript)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn comms_entry_transcript(entry: &CommsEntry) -> String {
+    match entry {
+        CommsEntry::User { text, .. } => format!("YOU:\n{text}"),
+        CommsEntry::Assistant { text, .. } => format!("ASSISTANT:\n{text}"),
+        CommsEntry::Thinking { text, .. } => format!("THINK:\n{text}"),
+        CommsEntry::Tool(call) => {
+            let name = if call.name.trim().is_empty() {
+                "tool"
+            } else {
+                call.name.trim()
+            };
+            let mut text = format!(
+                "TOOL CALL · {name} · {}\nARGUMENTS\n{}",
+                call.state().label(),
+                pretty_tool_arguments(&call.arguments)
+            );
+            text.push_str("\nRESULT\n");
+            match &call.result {
+                Some(result) if result.text.trim().is_empty() => text.push_str("(no text output)"),
+                Some(result) => text.push_str(result.text.trim_end()),
+                None => text.push_str("(pending)"),
+            }
+            text
+        }
+    }
 }
 
 fn web_phase_state(phase: WebPhase, palette: &Palette) -> (String, Color32) {
@@ -1380,6 +2362,92 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_rail_is_runtime_comms_access_in_order() {
+        assert_eq!(Pane::ALL, &[Pane::Runtime, Pane::Comms, Pane::Access]);
+        assert_eq!(Pane::Runtime.slug(), "runtime");
+        assert_eq!(Pane::Comms.slug(), "comms");
+        assert_eq!(Pane::Access.slug(), "access");
+        assert_eq!(Pane::Comms.label(), "Comms");
+        assert_eq!(Pane::Access.label(), "Access");
+        assert!(Pane::Comms.fills_width());
+        assert!(Pane::Access.fills_width());
+        assert!(!Pane::Runtime.fills_width());
+    }
+
+    #[test]
+    fn comms_pins_on_open_and_only_follows_when_already_at_the_bottom() {
+        let mut follow = CommsFollow::default();
+        assert!(
+            !follow.should_follow(false),
+            "an empty transcript has nothing to pin"
+        );
+        assert!(
+            follow.should_follow(true),
+            "the first opening pins the tail"
+        );
+        follow.mark_drawn(true);
+        assert!(
+            !follow.should_follow(true),
+            "nothing changed after the tail was pinned"
+        );
+
+        follow.content_changed();
+        assert!(
+            follow.should_follow(true),
+            "a new message follows while the view is at the bottom"
+        );
+        follow.mark_drawn(true);
+        follow.set_at_bottom(false);
+        follow.content_changed();
+        assert!(
+            !follow.should_follow(true),
+            "a scrolled-up reader keeps their anchor"
+        );
+        follow.mark_drawn(true);
+        follow.set_at_bottom(true);
+        follow.content_changed();
+        assert!(
+            follow.should_follow(true),
+            "returning to the bottom resumes tail-follow"
+        );
+        follow.mark_drawn(true);
+
+        follow.mark_hidden();
+        assert!(
+            follow.should_follow(true),
+            "returning to the Comms screen starts at the tail"
+        );
+
+        follow.mark_drawn(true);
+        follow.set_at_bottom(false);
+        follow.session_changed();
+        assert!(
+            follow.should_follow(true),
+            "a new conversation pins its first content"
+        );
+    }
+
+    #[test]
+    fn access_groups_conversations_by_workspace() {
+        let sessions: Vec<SessionSummary> = [
+            serde_json::json!({"sessionId":"a1","updatedAt":10,"running":true,"cwd":"C:\\work\\a"}),
+            serde_json::json!({"sessionId":"a2","updatedAt":20,"running":false,"cwd":"C:\\work\\a"}),
+            serde_json::json!({"sessionId":"b1","updatedAt":30,"running":false,"cwd":"C:\\work\\b"}),
+        ]
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<SessionSummary>(value).ok())
+        .collect();
+        assert_eq!(sessions.len(), 3);
+        assert_eq!(
+            workspace_summaries(&sessions),
+            vec![
+                ("C:\\work\\a".to_string(), 2, 1),
+                ("C:\\work\\b".to_string(), 1, 0),
+            ]
+        );
+    }
+
+    #[test]
     fn port_is_read_from_the_running_origin() {
         assert_eq!(
             port_from_origin("http://127.0.0.1:3080/").as_deref(),
@@ -1403,7 +2471,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_frames_become_chat_messages_and_a_live_stream() {
+    fn attach_frames_become_agent_activity_and_a_live_stream() {
         let mut live = LiveComms::default();
         apply_attach_frame(
             &mut live,
@@ -1411,44 +2479,146 @@ mod tests {
                 "type": "snapshot",
                 "records": [
                     {"type": "event", "event": {"type": "user/message", "data": {"source": {"kind": "user"}, "content": [{"type": "text", "text": "hi"}]}}},
-                    {"type": "event", "event": {"type": "assistant/message", "data": {"message": {"content": [{"type": "text", "text": "hello"}]}}}}
+                    {"type": "event", "event": {"type": "assistant/message", "data": {"message": {"content": [
+                        {"type": "reasoning", "text": "plan"},
+                        {"type": "tool-call", "id": "c1", "name": "pwsh", "arguments": "{\"description\":\"List files\"}"},
+                        {"type": "text", "text": "hello"}
+                    ]}}}}
                 ],
                 "assistantStream": {
-                    "activeAttempt": {"stream": [{"chunk": {"type": "text-chunks", "texts": ["par"]}}]}
+                    "activeAttempt": {"stream": [
+                        {"type": "chunk", "time": 1, "chunk": {"type": "block-start", "index": 0, "blockType": "reasoning"}},
+                        {"type": "chunk", "time": 2, "chunk": {"type": "reasoning-delta", "index": 0, "text": "par"}}
+                    ]}
                 }
             }),
         );
-        assert_eq!(live.messages.len(), 2);
-        assert_eq!(live.live.as_deref(), Some("par"));
+        assert_eq!(live.entries.len(), 4);
+        assert!(matches!(live.entries[0], CommsEntry::User { .. }));
+        assert!(matches!(live.entries[1], CommsEntry::Thinking { .. }));
+        assert!(matches!(live.entries[2], CommsEntry::Tool(_)));
+        assert!(matches!(live.entries[3], CommsEntry::Assistant { .. }));
+        assert_eq!(
+            live.stream.entries(),
+            vec![CommsEntry::Thinking {
+                id: "live-0".to_string(),
+                text: "par".to_string()
+            }]
+        );
+        assert!(live.stream.is_active());
         apply_attach_frame(
             &mut live,
             serde_json::json!({
                 "type": "assistant-stream",
-                "frame": {"type": "chunk", "chunk": {"type": "text-chunks", "texts": ["tial"]}}
+                "frame": {"type": "chunk", "chunk": {"type": "reasoning-delta", "index": 0, "text": "tial"}}
             }),
         );
-        assert_eq!(live.live.as_deref(), Some("partial"));
+        assert_eq!(
+            live.stream.entries(),
+            vec![CommsEntry::Thinking {
+                id: "live-0".to_string(),
+                text: "partial".to_string()
+            }]
+        );
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "assistant-stream",
+                "frame": {
+                    "type": "end",
+                    "outcome": {"kind": "committed", "eventType": "assistant/message", "seq": 2}
+                }
+            }),
+        );
+        assert!(!live.stream.is_active());
+        assert_eq!(live.stream.entries().len(), 1);
         apply_attach_frame(
             &mut live,
             serde_json::json!({
                 "type": "event",
-                "event": {"type": "assistant/message", "data": {"message": {"content": [{"type": "text", "text": "partial"}]}}}
+                "event": {"type": "assistant/message", "data": {"message": {"content": [
+                    {"type": "reasoning", "text": "partial"},
+                    {"type": "text", "text": "done"}
+                ]}}}
             }),
         );
-        assert_eq!(live.messages.len(), 3);
-        assert_eq!(live.live, None);
+        assert_eq!(live.entries.len(), 6);
+        assert!(live.stream.is_empty());
+        assert!(!live.stream.is_active());
     }
 
     #[test]
-    fn comms_messages_collapse_to_one_small_line() {
-        let text = "first line\n\nsecond line with more words";
-        let summary = comms_summary(CommsRole::Assistant, text, false);
-        assert!(summary.starts_with("AI · 2 lines · first line second line"));
-        assert!(!summary.contains('\n'));
+    fn an_abandoned_stream_is_cleared() {
+        let mut live = LiveComms::default();
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "assistant-stream",
+                "frame": {"type": "start"}
+            }),
+        );
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "assistant-stream",
+                "frame": {"type": "chunk", "chunk": {"type": "text-delta", "index": 0, "text": "partial"}}
+            }),
+        );
+        assert_eq!(live.stream.entries().len(), 1);
+        apply_attach_frame(
+            &mut live,
+            serde_json::json!({
+                "type": "assistant-stream",
+                "frame": {"type": "end", "outcome": {"kind": "abandoned"}}
+            }),
+        );
+        assert!(live.stream.is_empty());
+        assert!(!live.stream.is_active());
+    }
+
+    #[test]
+    fn comms_previews_are_single_short_lines() {
+        let preview = comms_preview("first line\n\nsecond line with more words", 64);
+        assert_eq!(preview, "first line second line with more words");
+        assert!(!preview.contains('\n'));
 
         let long = "word ".repeat(100);
-        let collapsed = comms_summary(CommsRole::User, &long, true);
-        assert!(collapsed.contains("streaming"));
-        assert!(collapsed.chars().count() < 120);
+        let preview = comms_preview(&long, 64);
+        assert!(preview.ends_with('…'));
+        assert!(preview.chars().count() < 70);
+        assert_eq!(
+            tool_call_preview(r#"{"description":"List files","command":"ls"}"#),
+            "List files"
+        );
+        assert_eq!(tool_call_preview(r#"{"command":"ls"}"#), "ls");
+    }
+
+    #[test]
+    fn copy_all_includes_thinking_arguments_and_results() {
+        let entries = vec![
+            CommsEntry::Thinking {
+                id: "msg-1".to_string(),
+                text: "consider\nnext".to_string(),
+            },
+            CommsEntry::Tool(ToolCall {
+                id: Some("c1".to_string()),
+                name: "pwsh".to_string(),
+                arguments: r#"{"description":"List files","command":"ls"}"#.to_string(),
+                result: Some(crate::comms::ToolResult {
+                    text: "main.rs".to_string(),
+                    is_error: false,
+                }),
+            }),
+            CommsEntry::Assistant {
+                id: "msg-1".to_string(),
+                text: "Done".to_string(),
+            },
+        ];
+        let text = comms_transcript(&entries, &[]);
+        assert!(text.contains("THINK:\nconsider\nnext"));
+        assert!(text.contains("TOOL CALL · pwsh · done"));
+        assert!(text.contains("\"description\": \"List files\""));
+        assert!(text.contains("\nRESULT\nmain.rs"));
+        assert!(text.ends_with("ASSISTANT:\nDone"));
     }
 }

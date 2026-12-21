@@ -33,23 +33,47 @@ consumer for people who want a native control surface.
   `$DSH_HOME/skills`. A skill folder that vn-code did not create is left alone.
   A live link is what makes code edits, bundled skills and plugin rows load on
   the next boot.
-- **Logs and Setup:** both are modals opened from the page header. They open centred,
+- **Logs and Setup:** both are modals opened from the Runtime page header. They open centred,
   then can be dragged by the title bar and resized from the lower-right grip; the body
   scrolls instead of growing past the window. The Log button shows a bounded, read-only
   terminal-style text surface (drag or Ctrl+A to select, Ctrl+C to copy) with a Copy all
   button. Setup holds the web port or shows the harness's pin, home, repository, DSH
   runtime and address.
-- **Comms:** a read-only modal for the running session. When the harness is
-  active it attaches through the SDK's optional web-attach adapter, lists the
-  session for this checkout, follows `session/follow` in real time, and renders
-  the user and assistant text including the streaming assistant text. Messages
-  appear as one-line collapsed rows with a short preview and open on click, so a
-  long session reads as a list with a scroll bar instead of flooding the dialog.
-  The modal can be moved, resized and scrolled like Log and Setup. When the
+- **Comms:** a read-only screen beside **Runtime** in the rail. When the harness is
+  active it attaches through `deepseek-harness-sdk` 0.2.6's optional web-attach
+  adapter and follows the newest non-blank root conversation for this checkout
+  with `session/follow`. A 750 ms `session/list` poll switches the follow to a
+  newer conversation when the person starts one in the web profile; blank chats
+  and subagent sessions do not take over. Every attach event wakes the egui
+  frame immediately, so assistant deltas appear as they stream. Comms is an
+  agent monitor in chat order: the user prompt is a tinted chat bubble, assistant
+  text is an **Assistant** disclosure row (open by default) whose outlined panel
+  renders Markdown through `vn-ui` (headings, emphasis, lists, quotes, tables,
+  fenced code and inline code), while reasoning appears as a collapsible
+  **Think** row and every tool call as a collapsible **Tool call** row with its
+  name in a tinted pill, status, arguments and result. Each row carries a
+  provenance line underneath with its workspace, conversation id and source id.
+  Assistant, Think and tool rows keep a one-line preview and toggle on click;
+  their blocks update in place while a step streams,
+  including the live `block-start`, `*-delta` and `block-end` chunks. Expanded
+  state is keyed by the durable message or call id, so trimming old rows does
+  not move an open row onto a new message. **Refresh** and **Copy all** sit in
+  the Comms toolbar, and Copy all includes reasoning, arguments and results. The
+  transcript owns the page's scroll area: opening Comms or switching
+  conversations pins the bar to the last row; afterwards new content follows
+  only while the view is already at the bottom, so scrolling up keeps the
+  reader's anchor and returning to the bottom resumes following. When the
   harness is not running (or attach is unavailable) it falls back to reading the
   newest web session log for this checkout (`sessions/.../session.vN.jsonl.zstd`)
-  on a worker thread. It never sends a prompt or mutates the session; reasoning
-  and tool calls are available in the raw attach frames but are not rendered.
+  on a worker thread and shows the committed thinking, tool calls and results
+  from the same transcript model. It never sends a prompt or mutates the session.
+- **Access:** a read-only screen below **Comms** in the rail. It shows the DSH
+  control locations (workspace, harness home, web profile, session store, pin,
+  runtime and loopback origin), each workspace with its conversation and running
+  counts, and every conversation returned by the attached `session/list` with
+  its state, workspace, root/subagent kind and relative last-update time. The
+  list is refreshed by the same 750 ms follower poll; a stopped harness shows
+  the control locations and waits for the session list.
 - **Lifecycle:** the web DSH process uses a killable process group / Windows Job
   Object. Dropping the window sends `Shutdown` and joins the supervisor.
 - **Home:** the web harness resolves `DSH_HOME` with the same ladder as
@@ -139,9 +163,9 @@ and `panic` outside tests.
   draggable and resizable modal commit from
   [vn-core#62](https://github.com/vecnode/vn-core/pull/62) on `main`, just after tag
   `v0.5.8`.
-- `deepseek-harness-sdk` with its `attach` feature, pinned to
-  [dsh-rust-sdk#41](https://github.com/42ch-dev/dsh-rust-sdk/pull/41) until that
-  adapter is released.
+- `deepseek-harness-sdk` 0.2.6 from crates.io with its `attach` feature - the
+  first release carrying the web `session/follow` adapter
+  ([release notes](https://github.com/42ch-dev/dsh-rust-sdk/releases/tag/v0.2.6)).
 - `ruzstd` for reading the web session log fallback.
 - `command-group` 5 with Tokio support, for the process group / Windows Job
   Object that owns DSH.
@@ -157,8 +181,8 @@ warnings`, and `cargo test` are the local gates.
 ## Limits
 
 - Read-only attach only: Comms never prompts, approves, cancels or mutates a web
-  session. Reasoning, tool calls and the browser's other panels are not rendered
-  by Comms (the raw attach frames are available from the SDK).
+  session. It renders reasoning, assistant text and tool calls with their
+  results; the browser's other panels remain browser-only.
 - No per-turn cancellation; Stop is a process-level forced close.
 - The app uses the machine's Node rather than bundling one; if Node is absent it
   reports how to set `DSH_NODE_EXECUTABLE`. Installing the pinned DSH package
