@@ -43,8 +43,11 @@ const LOG_LIMIT: usize = 2_000;
 
 /// Expanded tool argument and result panes: the inner code area scrolls after
 /// this many points instead of growing the whole transcript.
-const COMMS_ARGUMENTS_MAX_HEIGHT: f32 = 600.0;
+const COMMS_ARGUMENTS_MAX_HEIGHT: f32 = 1_200.0;
 const COMMS_RESULT_MAX_HEIGHT: f32 = 440.0;
+/// The origin line is reference metadata, not transcript content: keep it small
+/// and only show it inside the owning row's disclosure or on hover.
+const COMMS_ORIGIN_FONT_SIZE: f32 = 8.0;
 
 /// The native app's screens: Log and Setup stay modals on the Runtime screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1378,6 +1381,7 @@ impl PageState<'_> {
             .filter(|entry| entry.is_row())
             .count();
         let follow = self.comms_follow.should_follow(has_content);
+        let jump_follow = follow && self.comms_follow.jump_requested;
         let unseen = self.comms_follow.unseen_rows(rendered_row_count);
         let comms_ui = &mut *self.comms_ui;
         let markdown_cache = &mut *self.markdown_cache;
@@ -1392,67 +1396,84 @@ impl PageState<'_> {
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                ui.horizontal(|ui| {
-                    if ui.button("Refresh").clicked() {
-                        actions.push(Action::RefreshComms);
-                    }
-                    if ui
-                        .add_enabled(has_content, egui::Button::new("Copy all"))
-                        .clicked()
-                    {
-                        ui.ctx()
-                            .copy_text(comms_transcript(entries, &stream_entries));
-                    }
-                    if loading || streaming {
-                        ui.spinner();
-                    }
-                    ui.add(
-                        Label::new(RichText::new(&session_label).small().color(palette.text_3))
-                            .truncate(),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let search = ui.add(
-                            TextEdit::singleline(&mut comms_ui.search)
-                                .id(search_id)
-                                .desired_width(210.0)
-                                .hint_text("Search transcript…"),
-                        );
-                        if search.has_focus()
-                            && ui.input(|input| input.key_pressed(egui::Key::Escape))
-                        {
-                            comms_ui.search.clear();
-                        }
-                        if !comms_ui.search.is_empty()
-                            && ui.small_button("×").on_hover_text("Clear search").clicked()
-                        {
-                            comms_ui.search.clear();
-                        }
-                    });
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for option in CommsFilter::ALL {
+                ui.scope(|ui| {
+                    // The shared theme's 28-point controls are sized for page
+                    // actions; the transcript toolbar is a dense strip.
+                    ui.spacing_mut().button_padding = egui::vec2(7.0, 1.5);
+                    ui.spacing_mut().interact_size.y = 20.0;
+                    ui.horizontal(|ui| {
                         if ui
-                            .selectable_label(
-                                comms_ui.filter == option,
-                                RichText::new(option.label()).size(11.5),
+                            .add(egui::Button::new(RichText::new("Refresh").size(11.5)))
+                            .clicked()
+                        {
+                            actions.push(Action::RefreshComms);
+                        }
+                        if ui
+                            .add_enabled(
+                                has_content,
+                                egui::Button::new(RichText::new("Copy all").size(11.5)),
                             )
                             .clicked()
                         {
-                            comms_ui.filter = option;
+                            ui.ctx()
+                                .copy_text(comms_transcript(entries, &stream_entries));
                         }
-                    }
-                    if filtering {
-                        ui.label(
-                            RichText::new(format!("· {} of {total_rows} rows", visible_rows.len()))
+                        if loading || streaming {
+                            ui.spinner();
+                        }
+                        ui.add(
+                            Label::new(RichText::new(&session_label).small().color(palette.text_3))
+                                .truncate(),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let search = ui.add(
+                                TextEdit::singleline(&mut comms_ui.search)
+                                    .id(search_id)
+                                    .desired_width(210.0)
+                                    .margin(Margin::symmetric(6, 2))
+                                    .font(egui::FontId::proportional(11.5))
+                                    .hint_text("Search"),
+                            );
+                            if search.has_focus()
+                                && ui.input(|input| input.key_pressed(egui::Key::Escape))
+                            {
+                                comms_ui.search.clear();
+                            }
+                            if !comms_ui.search.is_empty()
+                                && ui.small_button("×").on_hover_text("Clear search").clicked()
+                            {
+                                comms_ui.search.clear();
+                            }
+                        });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for option in CommsFilter::ALL {
+                            if ui
+                                .selectable_label(
+                                    comms_ui.filter == option,
+                                    RichText::new(option.label()).size(11.0),
+                                )
+                                .clicked()
+                            {
+                                comms_ui.filter = option;
+                            }
+                        }
+                        if filtering {
+                            ui.label(
+                                RichText::new(format!(
+                                    "· {} of {total_rows} rows",
+                                    visible_rows.len()
+                                ))
                                 .size(10.5)
                                 .color(palette.text_4),
-                        );
-                        if ui.small_button("Clear filters").clicked() {
-                            comms_ui.search.clear();
-                            comms_ui.filter = CommsFilter::All;
+                            );
+                            if ui.small_button("Clear filters").clicked() {
+                                comms_ui.search.clear();
+                                comms_ui.filter = CommsFilter::All;
+                            }
                         }
-                    }
+                    });
                 });
                 if let Some(error) = &error {
                     ui.label(RichText::new(error).color(palette.danger));
@@ -1467,71 +1488,77 @@ impl PageState<'_> {
                 ui.separator();
                 ui.add_space(6.0);
 
-                let scroll_output = ScrollArea::vertical()
+                let mut scroll_area = ScrollArea::vertical()
                     .id_salt("vn-code-comms-scroll")
                     .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        if !has_content {
-                            ui.label(RichText::new(empty_text).color(palette.text_3));
-                        } else if visible_rows.is_empty() {
-                            ui.label(
-                                RichText::new(if query.is_empty() {
-                                    "No rows match this filter."
-                                } else {
-                                    "No rows match this search."
-                                })
-                                .color(palette.text_3),
-                            );
-                            if ui.small_button("Clear filters").clicked() {
-                                comms_ui.search.clear();
-                                comms_ui.filter = CommsFilter::All;
-                            }
-                        } else {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            let mut row_ctx = RowContext {
-                                palette: &palette,
-                                source: &source,
-                                markdown_cache,
-                                previews,
-                                preview_worker,
-                            };
-                            let mut last_turn: Option<u64> = None;
-                            for (index, entry, is_stream) in &visible_rows {
-                                if let Some(turn) = entry.turn {
-                                    if last_turn != Some(turn) {
-                                        if let Some(summary) = summaries.get(&turn) {
-                                            show_turn_header(
-                                                ui,
-                                                turn,
-                                                summary,
-                                                &mut comms_ui.hidden_work_turns,
-                                                &palette,
-                                            );
-                                        }
-                                        last_turn = Some(turn);
+                    .stick_to_bottom(true);
+                if jump_follow {
+                    // Jumping back is an explicit navigation action, so land on
+                    // the tail in this frame instead of waiting on an animation
+                    // the click's own repaint may not finish.
+                    scroll_area = scroll_area.animated(false);
+                }
+                let scroll_output = scroll_area.show(ui, |ui| {
+                    if !has_content {
+                        ui.label(RichText::new(empty_text).color(palette.text_3));
+                    } else if visible_rows.is_empty() {
+                        ui.label(
+                            RichText::new(if query.is_empty() {
+                                "No rows match this filter."
+                            } else {
+                                "No rows match this search."
+                            })
+                            .color(palette.text_3),
+                        );
+                        if ui.small_button("Clear filters").clicked() {
+                            comms_ui.search.clear();
+                            comms_ui.filter = CommsFilter::All;
+                        }
+                    } else {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let mut row_ctx = RowContext {
+                            palette: &palette,
+                            source: &source,
+                            markdown_cache,
+                            previews,
+                            preview_worker,
+                        };
+                        let mut last_turn: Option<u64> = None;
+                        for (index, entry, is_stream) in &visible_rows {
+                            if let Some(turn) = entry.turn {
+                                if last_turn != Some(turn) {
+                                    if let Some(summary) = summaries.get(&turn) {
+                                        show_turn_header(
+                                            ui,
+                                            turn,
+                                            summary,
+                                            &mut comms_ui.hidden_work_turns,
+                                            &palette,
+                                        );
                                     }
-                                    if let Some(summary) = summaries.get(&turn)
-                                        && !summary.active
-                                        && comms_ui.hidden_work_turns.contains(&turn)
-                                        && entry.is_work_detail()
-                                    {
-                                        continue;
-                                    }
+                                    last_turn = Some(turn);
                                 }
-                                show_comms_entry(
-                                    ui,
-                                    *index,
-                                    entry,
-                                    *is_stream && streaming,
-                                    &mut row_ctx,
-                                );
+                                if let Some(summary) = summaries.get(&turn)
+                                    && !summary.active
+                                    && comms_ui.hidden_work_turns.contains(&turn)
+                                    && entry.is_work_detail()
+                                {
+                                    continue;
+                                }
                             }
+                            show_comms_entry(
+                                ui,
+                                *index,
+                                entry,
+                                *is_stream && streaming,
+                                &mut row_ctx,
+                            );
                         }
-                        if follow {
-                            ui.scroll_to_cursor(Some(Align::BOTTOM));
-                        }
-                    });
+                    }
+                    if follow {
+                        ui.scroll_to_cursor(Some(Align::BOTTOM));
+                    }
+                });
                 let content_height = scroll_output.content_size.y;
                 let viewport_height = scroll_output.inner_rect.height();
                 let offset = scroll_output.state.clamped_offset().y;
@@ -1557,6 +1584,8 @@ impl PageState<'_> {
                 );
                 egui::Area::new(ui.make_persistent_id("vn-code-comms-jump-latest"))
                     .order(egui::Order::Foreground)
+                    .movable(false)
+                    .fade_in(false)
                     .fixed_pos(pos)
                     .show(ui.ctx(), |ui| {
                         let button = egui::Button::new(
@@ -1565,8 +1594,6 @@ impl PageState<'_> {
                                 .strong()
                                 .color(palette.accent),
                         )
-                        .fill(palette.surface)
-                        .stroke(Stroke::new(1.0, palette.border))
                         .corner_radius(16.0);
                         if ui.add(button).clicked() {
                             jump_clicked = true;
@@ -2254,12 +2281,9 @@ fn show_comms_entry(
     streaming: bool,
     ctx: &mut RowContext<'_, '_>,
 ) {
-    let palette = ctx.palette;
-    let source = ctx.source;
     match &entry.kind {
         EntryKind::User { text, attachments } => {
             show_user_row(ui, entry, text, attachments, false, ctx);
-            show_entry_origin(ui, entry, source, palette);
         }
         EntryKind::Assistant { text, attachments } => {
             show_assistant_row(ui, index, entry, text, attachments, streaming, ctx);
@@ -2275,10 +2299,21 @@ fn show_comms_entry(
         }
         EntryKind::Queued { text, attachments } => {
             show_user_row(ui, entry, text, attachments, true, ctx);
-            show_entry_origin(ui, entry, source, palette);
         }
         EntryKind::TurnStart | EntryKind::TurnEnd { .. } => {}
     }
+}
+
+fn entry_origin_text(entry: &CommsEntry, source: &TranscriptSource) -> String {
+    let id = if entry.id().is_empty() {
+        "—"
+    } else {
+        entry.id()
+    };
+    format!(
+        "workspace {}  ·  conversation {}  ·  id {}",
+        source.workspace, source.conversation, id
+    )
 }
 
 fn show_entry_origin(
@@ -2287,19 +2322,11 @@ fn show_entry_origin(
     source: &TranscriptSource,
     palette: &Palette,
 ) {
-    let id = if entry.id().is_empty() {
-        "—"
-    } else {
-        entry.id()
-    };
-    let line = format!(
-        "workspace {}  ·  conversation {}  ·  id {}",
-        source.workspace, source.conversation, id
-    );
+    let line = entry_origin_text(entry, source);
     ui.add(
         Label::new(
             RichText::new(line)
-                .size(10.0)
+                .size(COMMS_ORIGIN_FONT_SIZE)
                 .monospace()
                 .color(palette.text_4),
         )
@@ -2309,13 +2336,14 @@ fn show_entry_origin(
 
 fn show_user_row(
     ui: &mut Ui,
-    _entry: &CommsEntry,
+    entry: &CommsEntry,
     text: &str,
     attachments: &[Attachment],
     queued: bool,
     ctx: &mut RowContext<'_, '_>,
 ) {
     let palette = ctx.palette;
+    let source = ctx.source;
     let previews = &mut *ctx.previews;
     let preview_worker = ctx.preview_worker;
     let mut frame = Frame::new()
@@ -2331,12 +2359,13 @@ fn show_user_row(
     }
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(
+        let sender = ui.label(
             RichText::new(if queued { "You · queued" } else { "You" })
                 .size(10.5)
                 .strong()
                 .color(palette.accent),
         );
+        let _ = sender.on_hover_text(entry_origin_text(entry, source));
         if !text.trim().is_empty() {
             ui.add(
                 Label::new(RichText::new(text).size(13.0).color(if queued {
@@ -2524,6 +2553,7 @@ fn show_notice_row(
     ctx: &mut RowContext<'_, '_>,
 ) {
     let palette = ctx.palette;
+    let source = ctx.source;
     let state_key = if entry.id().is_empty() {
         format!("row-{index}")
     } else {
@@ -2540,7 +2570,7 @@ fn show_notice_row(
         NoticeLevel::Warning => palette.warn_bg,
         NoticeLevel::Error => palette.danger_bg,
     };
-    Frame::new()
+    let response = Frame::new()
         .fill(fill)
         .corner_radius(6)
         .inner_margin(Margin::symmetric(8, 4))
@@ -2581,7 +2611,6 @@ fn show_notice_row(
             if toggle && has_detail {
                 collapse.toggle(ui);
             }
-            show_entry_origin(ui, entry, ctx.source, palette);
             if has_detail {
                 collapse.show_body_indented(&header.response, ui, |ui| {
                     Frame::new()
@@ -2600,10 +2629,16 @@ fn show_notice_row(
                                 .wrap()
                                 .selectable(true),
                             );
+                            ui.add_space(8.0);
+                            show_entry_origin(ui, entry, source, palette);
                         });
                 });
             }
-        });
+        })
+        .response;
+    if !has_detail {
+        let _ = response.on_hover_text(entry_origin_text(entry, source));
+    }
 }
 fn show_assistant_row(
     ui: &mut Ui,
@@ -2671,7 +2706,6 @@ fn show_assistant_row(
     if toggle {
         collapse.toggle(ui);
     }
-    show_entry_origin(ui, entry, source, palette);
     collapse.show_body_indented(&header.response, ui, |ui| {
         Frame::new()
             .fill(palette.surface_2)
@@ -2689,6 +2723,10 @@ fn show_assistant_row(
                     }
                     show_attachments(ui, attachments, palette, previews, preview_worker);
                 }
+                if !text.trim().is_empty() || !attachments.is_empty() {
+                    ui.add_space(8.0);
+                }
+                show_entry_origin(ui, entry, source, palette);
             });
     });
 }
@@ -2722,7 +2760,7 @@ fn show_thinking_row(
             .add(
                 Label::new(
                     RichText::new("Think")
-                        .size(12.0)
+                        .size(9.5)
                         .strong()
                         .color(palette.text_2),
                 )
@@ -2732,7 +2770,7 @@ fn show_thinking_row(
         let status = if streaming {
             RichText::new("streaming").size(10.5).color(palette.accent)
         } else {
-            RichText::new(line_label).size(11.0).color(palette.text_3)
+            RichText::new(line_label).size(9.0).color(palette.text_3)
         };
         toggle |= ui.add(Label::new(status).sense(Sense::click())).clicked();
         if !preview.is_empty() {
@@ -2740,7 +2778,7 @@ fn show_thinking_row(
                 .add(
                     Label::new(
                         RichText::new(format!("· {preview}"))
-                            .size(11.0)
+                            .size(9.0)
                             .color(palette.text_3),
                     )
                     .truncate()
@@ -2752,7 +2790,6 @@ fn show_thinking_row(
     if toggle {
         collapse.toggle(ui);
     }
-    show_entry_origin(ui, entry, source, palette);
     collapse.show_body_indented(&header.response, ui, |ui| {
         Frame::new()
             .fill(palette.surface_2)
@@ -2761,6 +2798,8 @@ fn show_thinking_row(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 markdown::document(ui, blocks.as_slice());
+                ui.add_space(8.0);
+                show_entry_origin(ui, entry, source, palette);
             });
     });
 }
@@ -2860,7 +2899,6 @@ fn show_tool_row(
     if toggle {
         collapse.toggle(ui);
     }
-    show_entry_origin(ui, entry, source, palette);
     collapse.show_body_indented(&header.response, ui, |ui| {
         Frame::new()
             .fill(palette.surface_2)
@@ -2934,6 +2972,8 @@ fn show_tool_row(
                         );
                     }
                 }
+                ui.add_space(8.0);
+                show_entry_origin(ui, entry, source, palette);
             });
     });
 }
@@ -3696,5 +3736,166 @@ mod tests {
         assert!(text.contains("\"description\": \"List files\""));
         assert!(text.contains("\nRESULT\nmain.rs"));
         assert!(text.ends_with("ASSISTANT:\nDone"));
+    }
+
+    fn text_rect_in_shapes(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::epaint::Shape::Text(text) if text.galley.job.text.contains(needle) => {
+                Some(text.visual_bounding_rect())
+            }
+            egui::epaint::Shape::Vec(shapes) => shapes
+                .iter()
+                .find_map(|shape| text_rect_in_shapes(shape, needle)),
+            _ => None,
+        }
+    }
+
+    fn text_rect_in_output(output: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| text_rect_in_shapes(&clipped.shape, needle))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_comms_frame(
+        ctx: &egui::Context,
+        time: f64,
+        events: Vec<egui::Event>,
+        web: &mut WebState,
+        comms: &CommsState,
+        live: &LiveComms,
+        access: &AccessState,
+        follow: &mut CommsFollow,
+        ui_state: &mut CommsUiState,
+        markdown: &mut MarkdownCache,
+        previews: &mut PreviewCache,
+        worker: &PreviewWorker,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            look::apply_controls(ui.ctx());
+            let mut page = PageState {
+                web,
+                comms,
+                live_comms: live,
+                access,
+                comms_follow: follow,
+                comms_ui: ui_state,
+                markdown_cache: markdown,
+                previews,
+                preview_worker: worker,
+            };
+            let _ = page.comms_page(ui);
+        });
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn jump_button_over_the_real_comms_page_scrolls_to_the_bottom() {
+        let ctx = egui::Context::default();
+        let worker = PreviewWorker::spawn(None, ctx.clone());
+        let entries: Vec<CommsEntry> = (0..80)
+            .map(|i| {
+                row(
+                    EntryKind::Assistant {
+                        text: format!("assistant message {i}"),
+                        attachments: Vec::new(),
+                    },
+                    &format!("m{i}"),
+                )
+            })
+            .collect();
+        let comms = CommsState {
+            loading: false,
+            entries,
+            session_id: Some("session-test".to_string()),
+            workspace: Some("workspace-test".to_string()),
+            error: None,
+        };
+        let live = LiveComms::default();
+        let access = AccessState::default();
+        let mut web = WebState::default();
+        let mut follow = CommsFollow::default();
+        let mut ui_state = CommsUiState::default();
+        let mut markdown = MarkdownCache::default();
+        let mut previews = PreviewCache::default();
+        let mut time = 0.0;
+        macro_rules! frame {
+            ($events:expr) => {{
+                let output = draw_comms_frame(
+                    &ctx,
+                    time,
+                    $events,
+                    &mut web,
+                    &comms,
+                    &live,
+                    &access,
+                    &mut follow,
+                    &mut ui_state,
+                    &mut markdown,
+                    &mut previews,
+                    &worker,
+                );
+                time += 0.05;
+                output
+            }};
+        }
+        let mut output = frame!(Vec::new());
+        for _ in 0..20 {
+            output = frame!(Vec::new());
+        }
+        assert!(follow.at_bottom, "initial pin reaches the bottom");
+        let area = egui::pos2(500.0, 400.0);
+        let _ = frame!(vec![egui::Event::PointerMoved(area)]);
+        let _ = frame!(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 500.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..6 {
+            output = frame!(Vec::new());
+        }
+        assert!(!follow.at_bottom, "wheel scrolled away from the bottom");
+        let rect = text_rect_in_output(&output, "Jump to latest");
+        assert!(rect.is_some(), "the jump control should be visible");
+        let Some(rect) = rect else {
+            return;
+        };
+        let pos = rect.center();
+        let _ = frame!(vec![egui::Event::PointerMoved(pos)]);
+        let _ = frame!(Vec::new());
+        let _ = frame!(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let mut events = vec![egui::Event::PointerMoved(pos)];
+        events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = frame!(events);
+        output = frame!(Vec::new());
+        let _ = time;
+        drop(output);
+        assert!(
+            follow.at_bottom,
+            "clicking Jump to latest should reach the bottom on the next frame"
+        );
     }
 }
