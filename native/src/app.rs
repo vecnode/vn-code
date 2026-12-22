@@ -353,6 +353,7 @@ struct CommsUiState {
     picker_workspace: Option<String>,
     panel_mode: LedgerPanelMode,
     turns_collapsed: bool,
+    tail_follow: bool,
     selected_turn: Option<u64>,
     expanded_agents: BTreeSet<String>,
     agent_filter: LedgerAgentFilter,
@@ -372,6 +373,7 @@ impl Default for CommsUiState {
             picker_workspace: None,
             panel_mode: LedgerPanelMode::Split,
             turns_collapsed: true,
+            tail_follow: true,
             selected_turn: None,
             expanded_agents: BTreeSet::new(),
             agent_filter: LedgerAgentFilter::All,
@@ -386,6 +388,7 @@ impl CommsUiState {
         self.selected_turn = None;
         self.expanded_agents.clear();
         self.expanded_entries.clear();
+        self.tail_follow = true;
     }
 }
 
@@ -2155,74 +2158,82 @@ impl PageState<'_> {
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             ui.spacing_mut().item_spacing.y = 1.0;
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(copy_w, 19.0),
-                                                egui::Layout::left_to_right(egui::Align::Center),
+                                            let pill_font = crate::typography::sans(12.0, 600);
+                                            let pill_text_w = ui
+                                                .painter()
+                                                .layout_no_wrap(
+                                                    current_state.to_owned(),
+                                                    pill_font.clone(),
+                                                    current_state_colour,
+                                                )
+                                                .size()
+                                                .x;
+                                            let pill_w = 23.0 + pill_text_w;
+                                            let title_w = (copy_w - pill_w - 8.0).max(60.0);
+                                            let title_row = ui.allocate_ui_with_layout(
+                                                egui::vec2(title_w, 16.25),
+                                                egui::Layout::left_to_right(egui::Align::Min),
                                                 |ui| {
-                                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                                    clicked |= ui
-                                                        .add(
-                                                            Label::new(
-                                                                ledger_bold(
-                                                                    &current_title,
-                                                                    13.0,
-                                                                    620,
-                                                                    c.ink,
-                                                                )
-                                                                .line_height(Some(16.25)),
+                                                    ui.add(
+                                                        Label::new(
+                                                            ledger_bold(
+                                                                &current_title,
+                                                                13.0,
+                                                                620,
+                                                                c.ink,
                                                             )
-                                                            .truncate()
-                                                            .sense(Sense::click()),
+                                                            .line_height(Some(16.25)),
                                                         )
-                                                        .clicked();
-                                                    egui::Frame::new()
-                                                        .fill(if current_state_live {
-                                                            c.live_bg
-                                                        } else {
-                                                            c.well
-                                                        })
-                                                        .stroke(Stroke::new(
-                                                            1.0,
-                                                            if current_state_live {
-                                                                c.live_border
-                                                            } else {
-                                                                c.line2
-                                                            },
-                                                        ))
-                                                        .corner_radius(egui::CornerRadius::same(
-                                                            255,
-                                                        ))
-                                                        .inner_margin(Margin::symmetric(6, 1))
-                                                        .show(ui, |ui| {
-                                                            ui.horizontal(|ui| {
-                                                                ui.spacing_mut().item_spacing.x =
-                                                                    5.0;
-                                                                let (dot, _) = ui
-                                                                    .allocate_exact_size(
-                                                                        egui::vec2(6.0, 6.0),
-                                                                        Sense::hover(),
-                                                                    );
-                                                                ui.painter().circle_filled(
-                                                                    dot.center(),
-                                                                    3.0,
-                                                                    if current_state_live {
-                                                                        c.live
-                                                                    } else {
-                                                                        c.muted
-                                                                    },
-                                                                );
-                                                                ui.label(
-                                                                    ledger_text(
-                                                                        current_state,
-                                                                        12.0,
-                                                                        600,
-                                                                        current_state_colour,
-                                                                    )
-                                                                    .line_height(Some(16.8)),
-                                                                );
-                                                            });
-                                                        });
+                                                        .truncate()
+                                                        .sense(Sense::click()),
+                                                    )
+                                                    .clicked()
                                                 },
+                                            );
+                                            clicked |= title_row.inner;
+                                            let title_rect = title_row.response.rect;
+                                            let pill_rect = egui::Rect::from_min_size(
+                                                egui::pos2(
+                                                    title_rect.max.x + 8.0,
+                                                    title_rect.center().y - 9.4,
+                                                ),
+                                                egui::vec2(pill_w, 18.8),
+                                            );
+                                            ui.painter().rect(
+                                                pill_rect,
+                                                egui::CornerRadius::same(255),
+                                                if current_state_live {
+                                                    c.live_bg
+                                                } else {
+                                                    c.well
+                                                },
+                                                Stroke::new(
+                                                    1.0,
+                                                    if current_state_live {
+                                                        c.live_border
+                                                    } else {
+                                                        c.line2
+                                                    },
+                                                ),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            ui.painter().circle_filled(
+                                                egui::pos2(
+                                                    pill_rect.min.x + 9.0,
+                                                    pill_rect.center().y,
+                                                ),
+                                                3.0,
+                                                if current_state_live { c.live } else { c.muted },
+                                            );
+                                            ui.painter().text(
+                                                egui::pos2(
+                                                    pill_rect.min.x + 17.0,
+                                                    pill_rect.center().y,
+                                                ),
+                                                egui::Align2::LEFT_CENTER,
+                                                current_state,
+                                                pill_font,
+                                                current_state_colour,
                                             );
                                             let id_label = if current_id.is_some() {
                                                 current_id_short.clone()
@@ -2232,10 +2243,8 @@ impl PageState<'_> {
                                             clicked |= ui
                                                 .add(
                                                     Label::new(
-                                                        ledger_mono_text(
-                                                            &id_label, 12.0, 400, c.faint,
-                                                        )
-                                                        .line_height(Some(16.2)),
+                                                        ledger_text(&id_label, 12.0, 400, c.faint)
+                                                            .line_height(Some(16.2)),
                                                     )
                                                     .truncate()
                                                     .sense(Sense::click()),
@@ -6046,6 +6055,69 @@ fn ledger_transcript_search(ui: &mut Ui, query: &mut String, c: &LedgerColors) {
     }
 }
 
+/// A 28-point toggle between search and the pane control. On: every frame
+/// pins the transcript to its last row, including newly streamed content.
+/// Off: the same scroll area is left entirely to the reader.
+fn ledger_tail_toggle(ui: &mut Ui, following: bool, c: &LedgerColors) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
+    let fill = if following {
+        c.accent_bg
+    } else if response.hovered() {
+        c.button_hover
+    } else {
+        c.button
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(7),
+        fill,
+        Stroke::new(1.0, if following { c.accent_border } else { c.line2 }),
+        egui::StrokeKind::Inside,
+    );
+    let colour = if following { c.accent } else { c.muted };
+    let centre = rect.center();
+    let stroke = Stroke::new(1.5, colour);
+    ui.painter().line_segment(
+        [
+            egui::pos2(centre.x, centre.y - 7.0),
+            egui::pos2(centre.x, centre.y + 2.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(centre.x - 4.0, centre.y - 2.0),
+            egui::pos2(centre.x, centre.y + 2.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(centre.x, centre.y + 2.0),
+            egui::pos2(centre.x + 4.0, centre.y - 2.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(centre.x - 5.0, centre.y + 7.0),
+            egui::pos2(centre.x + 5.0, centre.y + 7.0),
+        ],
+        Stroke::new(1.2, colour),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, following, "Follow latest")
+    });
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.on_hover_text(if following {
+        "Following the latest message — click to stop following"
+    } else {
+        "Follow latest — always show the newest message"
+    })
+}
+
 // The pane owns its drawing inputs explicitly so no state cache is global.
 #[allow(clippy::too_many_arguments)]
 fn ledger_transcript_pane(
@@ -6103,6 +6175,10 @@ fn ledger_transcript_pane(
                 LedgerPanelMode::Transcript
             };
         }
+        let tail_active = state.tail_follow;
+        if ledger_tail_toggle(ui, tail_active, c).clicked() {
+            state.tail_follow = !tail_active;
+        }
         ledger_transcript_search(ui, &mut state.search, c);
     });
     painter.line_segment(
@@ -6113,6 +6189,7 @@ fn ledger_transcript_pane(
         Stroke::new(1.0, c.line),
     );
 
+    let tail_follow = state.tail_follow;
     let summaries = summarize_turns(entries, stream_entries, live_active);
     let turn_count = summaries.len();
     let active_turn = state
@@ -6280,6 +6357,7 @@ fn ledger_transcript_pane(
         let index = visible.len();
         visible.push((index, entry, true));
     }
+    let has_visible_rows = !visible.is_empty();
     ScrollArea::vertical()
         .id_salt(("vn-code-ledger-transcript", session_key))
         .auto_shrink([false, false])
@@ -6352,6 +6430,9 @@ fn ledger_transcript_pane(
                             ui.add_space(2.0);
                         }
                         show_comms_entry(ui, index, entry, streaming, &mut row_ctx);
+                    }
+                    if tail_follow && has_visible_rows {
+                        ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                     }
                 });
         });

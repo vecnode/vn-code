@@ -19,11 +19,20 @@ proves and what is still open.
   chevrons, status dot and workspace/session column proportions. The transcript
   filter set sits on its own well surface with a search icon. Label line heights
   follow the computed CSS values.
+- The Session column uses the same vertical typography as Workspace: a 13/620
+  title on a 16.25-point line followed by a 12/400 sans subline on a 16.2-point
+  line. The Done/Live pill is painted centred on the title line and no longer
+  adds an extra layout row.
 - Toolbar controls use their measured box heights: the filter well and search
   field are 32 points tall, the search field is 238 points wide, and the tool
   name chip is a 19-point box with a 12-point line. The split Agents pane is
   32% of the stage (clamped 320–500), so it reads as one-third at the review
   viewport rather than the mockup CSS clamp's narrower quarter.
+- A 28-point **Follow latest** toggle sits between the search field and the pane
+  control. It defaults on and pins the transcript to its newest row on every
+  frame, including streamed rows. Switching it off releases the scroll area for
+  navigation; switching it on returns to the newest row. The button exposes an
+  accessible pressed state.
 - Workspace/session source picker with search, workspace preview, pinning a
   session, and disabling auto-follow. Follow newest is scoped to the workspace
   of the current/picked session; the worker no longer widens an explicit
