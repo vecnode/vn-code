@@ -747,8 +747,6 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 [[package]]
 name = "deepseek-harness-sdk"
 version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e71eef3788f4f90d0fffb5c967cf13f6734615d63cbf6b79879ca6762557aae5"
 dependencies = [
  "futures-util",
  "nix 0.29.0",

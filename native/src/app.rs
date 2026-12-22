@@ -50,8 +50,11 @@ const COMMS_RESULT_MAX_HEIGHT: f32 = 440.0;
 const COMMS_ORIGIN_FONT_SIZE: f32 = 8.0;
 /// The Turn shelf is a bounded strip between the filters and the transcript.
 /// The newest row stays pinned to its bottom edge; older rows scroll above it.
+#[allow(dead_code)]
 const COMMS_TURN_SHELF_HEIGHT: f32 = 124.0;
+#[allow(dead_code)]
 const COMMS_TURN_ROW_HEIGHT: f32 = 30.0;
+#[allow(dead_code)]
 const COMMS_TURN_ROW_GAP: f32 = 4.0;
 
 /// The native app's screens: Log and Setup stay modals on the Runtime screen.
@@ -109,13 +112,16 @@ impl vn_shell::screen::Screen for Pane {
 }
 
 /// An action the page returns to the app after the frame is drawn.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Action {
     Start,
     Stop,
     RefreshComms,
     OpenLog,
     OpenSetup,
+    ShowScreen(Pane),
+    SelectSession(String),
+    SetFollowNewest(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -175,6 +181,7 @@ impl CommsState {
 /// row when it opens or switches conversation; afterwards new content follows
 /// only while the scroll area is already at the bottom. Scrolling up keeps the
 /// person's anchor, and scrolling back down resumes the tail anchor.
+#[allow(dead_code)]
 #[derive(Debug)]
 struct CommsFollow {
     visible_last_frame: bool,
@@ -200,6 +207,7 @@ impl Default for CommsFollow {
     }
 }
 
+#[allow(dead_code)]
 impl CommsFollow {
     /// Mark the transcript as changed by worker events or a cleared session.
     fn content_changed(&mut self) {
@@ -314,18 +322,71 @@ impl CommsFilter {
     }
 }
 
+/// Which pane owns the Comms stage. Split keeps both; the other two let one
+/// pane take the whole stage, matching the ledger mockup's expand toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum LedgerPanelMode {
+    #[default]
+    Split,
+    Transcript,
+    Agents,
+}
+
+/// The agent ledger's All / Active filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum LedgerAgentFilter {
+    #[default]
+    All,
+    Active,
+}
+
 /// View-only state for the Comms page. It never feeds back into a session and
 /// is cleared for per-turn choices when the followed conversation changes.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CommsUiState {
     search: String,
     filter: CommsFilter,
     hidden_work_turns: BTreeSet<u64>,
+    follow_newest: bool,
+    selected_session: Option<String>,
+    source_picker_open: bool,
+    source_search: String,
+    picker_workspace: Option<String>,
+    panel_mode: LedgerPanelMode,
+    turns_collapsed: bool,
+    selected_turn: Option<u64>,
+    expanded_agents: BTreeSet<String>,
+    agent_filter: LedgerAgentFilter,
+    expanded_entries: BTreeSet<String>,
+}
+
+impl Default for CommsUiState {
+    fn default() -> Self {
+        Self {
+            search: String::new(),
+            filter: CommsFilter::All,
+            hidden_work_turns: BTreeSet::new(),
+            follow_newest: true,
+            selected_session: None,
+            source_picker_open: false,
+            source_search: String::new(),
+            picker_workspace: None,
+            panel_mode: LedgerPanelMode::Split,
+            turns_collapsed: false,
+            selected_turn: None,
+            expanded_agents: BTreeSet::new(),
+            agent_filter: LedgerAgentFilter::All,
+            expanded_entries: BTreeSet::new(),
+        }
+    }
 }
 
 impl CommsUiState {
     fn session_changed(&mut self) {
         self.hidden_work_turns.clear();
+        self.selected_turn = None;
+        self.expanded_agents.clear();
+        self.expanded_entries.clear();
     }
 }
 
@@ -438,6 +499,8 @@ struct LiveComms {
     connected: bool,
     session_id: Option<String>,
     workspace: Option<String>,
+    /// From the opening follow snapshot's `header.createdAt`.
+    created_at: Option<u64>,
     entries: Vec<CommsEntry>,
     /// The process-local assistant blocks while a step is streaming.
     stream: LiveStream,
@@ -490,6 +553,7 @@ pub(crate) struct App {
     web: WebState,
     comms: CommsState,
     live_comms: LiveComms,
+    agent_live: BTreeMap<String, LiveComms>,
     comms_follow: CommsFollow,
     comms_active: bool,
     comms_ui: CommsUiState,
@@ -533,6 +597,7 @@ impl App {
             web: WebState::default(),
             comms: CommsState::default(),
             live_comms: LiveComms::default(),
+            agent_live: BTreeMap::new(),
             comms_follow: CommsFollow::default(),
             comms_active: false,
             comms_ui: CommsUiState::default(),
@@ -609,9 +674,11 @@ impl App {
                 self.live_comms.connected = true;
                 self.live_comms.session_id = Some(session_id);
                 self.live_comms.workspace = workspace;
+                self.live_comms.created_at = None;
                 self.live_comms.entries.clear();
                 self.live_comms.stream = LiveStream::default();
                 self.live_comms.error = None;
+                self.agent_live.clear();
                 self.markdown_cache.clear();
                 self.comms_follow.session_changed();
                 self.comms_ui.session_changed();
@@ -621,12 +688,16 @@ impl App {
                 apply_attach_frame(&mut self.live_comms, frame);
                 content_changed = true;
             }
+            AttachEvent::AgentFrame { session_id, frame } => {
+                apply_attach_frame(self.agent_live.entry(session_id).or_default(), frame);
+            }
             AttachEvent::Access { sessions } => {
                 self.access.sessions = sessions;
                 self.access.loaded = true;
             }
             AttachEvent::Waiting => {
                 self.live_comms = LiveComms::default();
+                self.agent_live.clear();
                 self.markdown_cache.clear();
                 content_changed = true;
             }
@@ -657,6 +728,7 @@ impl App {
     fn reset_attach(&mut self) {
         self.web.token = None;
         self.live_comms = LiveComms::default();
+        self.agent_live.clear();
         self.access = AccessState::default();
         self.comms_follow.content_changed();
         let _ = self.attach_worker.send(AttachCommand::Disconnect);
@@ -883,6 +955,39 @@ impl App {
                 self.setup_open = true;
                 self.log_open = false;
             }
+            Action::ShowScreen(pane) => {
+                self.chrome.set_screen(pane);
+            }
+            Action::SelectSession(session_id) => {
+                self.comms_ui.follow_newest = false;
+                self.comms_ui.selected_session = Some(session_id.clone());
+                self.comms_ui.session_changed();
+                let _ = self
+                    .attach_worker
+                    .send(AttachCommand::SelectSession { session_id });
+            }
+            Action::SetFollowNewest(enabled) => {
+                let workspace = self
+                    .comms_ui
+                    .selected_session
+                    .as_deref()
+                    .or(self.live_comms.session_id.as_deref())
+                    .and_then(|id| {
+                        self.access
+                            .sessions
+                            .iter()
+                            .find(|session| session.session_id == id)
+                    })
+                    .and_then(|session| session.cwd.clone())
+                    .or_else(|| self.live_comms.workspace.clone());
+                self.comms_ui.follow_newest = enabled;
+                if enabled {
+                    self.comms_ui.selected_session = None;
+                }
+                let _ = self
+                    .attach_worker
+                    .send(AttachCommand::SetFollowNewest { enabled, workspace });
+            }
         }
     }
 
@@ -898,6 +1003,10 @@ impl App {
         // re-state the palette's surfaces after every chrome theme apply.
         look::apply_controls(ui.ctx());
 
+        // The Comms ledger carries the mockup's own window chrome, so the
+        // shared shell stays out of its way while it is the visible screen.
+        self.chrome
+            .set_focus_mode(self.chrome.screen_slug() == "comms");
         let palette = palette(ui.ctx());
         let (status_text, status_color) = self.current_status(&palette);
         let notice = self.notice.clone();
@@ -917,6 +1026,7 @@ impl App {
             web: &mut self.web,
             comms: &self.comms,
             live_comms: &self.live_comms,
+            agent_live: &self.agent_live,
             access: &self.access,
             comms_follow: &mut self.comms_follow,
             comms_ui: &mut self.comms_ui,
@@ -1154,6 +1264,9 @@ fn apply_attach_frame(live: &mut LiveComms, frame: serde_json::Value) {
         Some("snapshot") => {
             live.entries.clear();
             live.stream = LiveStream::default();
+            live.created_at = frame
+                .pointer("/header/createdAt")
+                .and_then(serde_json::Value::as_u64);
             if let Some(records) = frame.get("records").and_then(serde_json::Value::as_array) {
                 for record in records {
                     if let Some(event) = record.get("event") {
@@ -1221,7 +1334,9 @@ struct PageState<'a> {
     web: &'a mut WebState,
     comms: &'a CommsState,
     live_comms: &'a LiveComms,
+    agent_live: &'a BTreeMap<String, LiveComms>,
     access: &'a AccessState,
+    #[allow(dead_code)]
     comms_follow: &'a mut CommsFollow,
     comms_ui: &'a mut CommsUiState,
     markdown_cache: &'a mut MarkdownCache,
@@ -1236,7 +1351,7 @@ impl PageState<'_> {
         look::apply_controls(ui.ctx());
         match pane {
             Pane::Runtime => self.runtime(ui),
-            Pane::Comms => self.comms_page(ui),
+            Pane::Comms => self.comms_ledger_page(ui),
             Pane::Access => self.access_page(ui),
         }
     }
@@ -1270,6 +1385,7 @@ impl PageState<'_> {
         ui.add_space(10.0);
     }
 
+    #[allow(dead_code)]
     fn comms_page(&mut self, ui: &mut Ui) -> Vec<Action> {
         let mut actions = Vec::new();
         let palette = palette(ui.ctx());
@@ -1609,6 +1725,964 @@ impl PageState<'_> {
         }
         actions
     }
+    /// The Comms ledger. It owns the whole window while Comms is active,
+    /// matching the comms-ledger mockup; Runtime and Access keep the shared
+    /// shell chrome untouched.
+    fn comms_ledger_page(&mut self, ui: &mut Ui) -> Vec<Action> {
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        // A picker opened by this frame's click must wait for the next frame:
+        // showing the Modal in the frame that consumed the opening click makes
+        // egui treat that same pointer release as an outside-click dismissal.
+        let picker_was_open = self.comms_ui.source_picker_open;
+        let mut actions = Vec::new();
+        egui::Area::new(egui::Id::unique("vn-code-comms-ledger-root"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .movable(false)
+            .constrain(false)
+            .show(&ctx, |ui| {
+                ui.set_min_size(screen.size());
+                ui.set_max_size(screen.size());
+                actions = self.ledger_root(ui, screen);
+            });
+        if picker_was_open && self.comms_ui.source_picker_open {
+            self.ledger_picker_modal(&ctx, &mut actions);
+        }
+        actions
+    }
+
+    fn ledger_root(&mut self, ui: &mut Ui, screen: egui::Rect) -> Vec<Action> {
+        let c = ledger_colors();
+        ui.painter().rect_filled(screen, 0.0, c.bg);
+        let mut actions = self.ledger_chrome(ui, screen, &c);
+        let main_inner = egui::Rect::from_min_max(
+            egui::pos2(
+                screen.min.x + c.rail_width + 25.0,
+                screen.min.y + c.topbar_height + 20.0,
+            ),
+            egui::pos2(screen.max.x - 24.0, screen.max.y - 18.0),
+        );
+        let mut main = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(main_inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        main.set_clip_rect(main_inner.intersect(ui.clip_rect()));
+        main.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        actions.extend(self.ledger_main(&mut main, &c));
+        actions
+    }
+
+    fn ledger_chrome(&mut self, ui: &mut Ui, screen: egui::Rect, c: &LedgerColors) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let p = ui.painter().clone();
+        let top =
+            egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), c.topbar_height));
+        p.rect_filled(top, 0.0, c.title);
+        p.line_segment(
+            [
+                egui::pos2(top.min.x, top.max.y - 0.5),
+                egui::pos2(top.max.x, top.max.y - 0.5),
+            ],
+            Stroke::new(1.0, c.line),
+        );
+
+        let mark = egui::Rect::from_min_size(
+            egui::pos2(top.min.x + 18.0, top.center().y - 15.0),
+            egui::vec2(30.0, 30.0),
+        );
+        p.rect(
+            mark,
+            egui::CornerRadius::same(8),
+            egui::Color32::from_rgb(0x07, 0x11, 0x1d),
+            Stroke::new(1.0, c.line2),
+            egui::StrokeKind::Inside,
+        );
+        vn_ui::icons::draw(
+            &p,
+            mark.shrink(7.0),
+            egui::Color32::from_rgb(0xd9, 0xea, 0xff),
+            Icon::Spark,
+        );
+        p.text(
+            egui::pos2(top.min.x + 58.0, top.min.y + 17.0),
+            egui::Align2::LEFT_CENTER,
+            "vn-code",
+            egui::FontId::new(13.0, vn_ui::fonts::semibold()),
+            c.ink,
+        );
+        p.text(
+            egui::pos2(top.min.x + 58.0, top.min.y + 33.0),
+            egui::Align2::LEFT_CENTER,
+            "A native control room for a local DeepSeek Harness runtime.",
+            egui::FontId::proportional(12.0),
+            c.muted,
+        );
+
+        let running = self.web.phase.is_active() || self.live_comms.connected;
+        let status_text = if running {
+            "web harness · running"
+        } else {
+            "web harness · stopped"
+        };
+        let status_colour = if running { c.live } else { c.muted };
+        let status_font = egui::FontId::proportional(12.0);
+        let status_width = p
+            .layout_no_wrap(status_text.to_string(), status_font.clone(), status_colour)
+            .size()
+            .x;
+        let attach = "Read-only attach";
+        let attach_width = p
+            .layout_no_wrap(
+                attach.to_string(),
+                egui::FontId::proportional(12.0),
+                c.muted,
+            )
+            .size()
+            .x;
+        let attach_x = top.max.x - 18.0;
+        p.text(
+            egui::pos2(attach_x, top.center().y),
+            egui::Align2::RIGHT_CENTER,
+            attach,
+            egui::FontId::proportional(12.0),
+            c.muted,
+        );
+        let divider_x = attach_x - attach_width - 17.0;
+        p.line_segment(
+            [
+                egui::pos2(divider_x, top.center().y - 8.0),
+                egui::pos2(divider_x, top.center().y + 8.0),
+            ],
+            Stroke::new(1.0, c.line),
+        );
+        let status_x = divider_x - 16.0;
+        p.text(
+            egui::pos2(status_x, top.center().y),
+            egui::Align2::RIGHT_CENTER,
+            status_text,
+            status_font,
+            status_colour,
+        );
+        p.circle_filled(
+            egui::pos2(status_x - status_width - 9.0, top.center().y),
+            3.0,
+            status_colour,
+        );
+
+        let rail = egui::Rect::from_min_max(
+            egui::pos2(screen.min.x, top.max.y),
+            egui::pos2(screen.min.x + c.rail_width, screen.max.y),
+        );
+        p.rect_filled(rail, 0.0, c.rail);
+        p.line_segment(
+            [
+                egui::pos2(rail.max.x - 0.5, rail.min.y),
+                egui::pos2(rail.max.x - 0.5, rail.max.y),
+            ],
+            Stroke::new(1.0, c.line),
+        );
+        let mut y = rail.min.y + 11.0;
+        for pane in Pane::ALL {
+            let selected = *pane == Pane::Comms;
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(rail.min.x + 10.0, y),
+                egui::vec2(c.rail_width - 20.0, 38.0),
+            );
+            let response = ui.interact(
+                rect,
+                ui.make_persistent_id(("vn-code-ledger-nav", pane.slug())),
+                Sense::click(),
+            );
+            let hot = response.hovered() || response.has_focus();
+            if selected {
+                p.rect(
+                    rect,
+                    egui::CornerRadius::same(8),
+                    c.accent_bg,
+                    Stroke::new(1.0, c.accent_border),
+                    egui::StrokeKind::Inside,
+                );
+            } else if hot {
+                p.rect_filled(rect, egui::CornerRadius::same(8), c.hover);
+            }
+            let icon_colour = if selected { c.accent } else { c.faint };
+            let icon = match pane {
+                Pane::Runtime => Icon::Activity,
+                Pane::Comms => Icon::Spark,
+                Pane::Access => Icon::Shield,
+            };
+            vn_ui::icons::draw(
+                &p,
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.min.x + 18.0, rect.center().y),
+                    egui::vec2(14.0, 14.0),
+                ),
+                icon_colour,
+                icon,
+            );
+            p.text(
+                egui::pos2(rect.min.x + 40.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                pane.label(),
+                egui::FontId::proportional(12.5),
+                if selected { c.ink } else { c.muted },
+            );
+            if response.clicked() && !selected {
+                actions.push(Action::ShowScreen(*pane));
+            }
+            y += 41.0;
+        }
+
+        let foot_y = rail.max.y - 84.0;
+        p.line_segment(
+            [
+                egui::pos2(rail.min.x + 10.0, foot_y),
+                egui::pos2(rail.max.x - 10.0, foot_y),
+            ],
+            Stroke::new(1.0, c.line),
+        );
+        vn_ui::icons::draw(
+            &p,
+            egui::Rect::from_min_size(
+                egui::pos2(rail.min.x + 18.0, foot_y + 17.0),
+                egui::vec2(12.0, 12.0),
+            ),
+            c.live,
+            Icon::Lock,
+        );
+        p.text(
+            egui::pos2(rail.min.x + 37.0, foot_y + 23.0),
+            egui::Align2::LEFT_CENTER,
+            "Data stays on this computer",
+            egui::FontId::proportional(12.0),
+            c.ink2,
+        );
+        p.text(
+            egui::pos2(rail.min.x + 18.0, foot_y + 47.0),
+            egui::Align2::LEFT_CENTER,
+            format!("v{} · local only, no telemetry", env!("CARGO_PKG_VERSION")),
+            egui::FontId::proportional(12.0),
+            c.faint,
+        );
+        actions
+    }
+
+    fn ledger_main(&mut self, ui: &mut Ui, c: &LedgerColors) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let now = now_epoch_ms();
+        // A picked session is visible as the header immediately, but its frames
+        // have not necessarily replaced the previous follow yet. Never let the
+        // old transcript sit under the new title while that switch is pending.
+        let pending_switch = !self.comms_ui.follow_newest
+            && self
+                .comms_ui
+                .selected_session
+                .as_deref()
+                .is_some_and(|id| self.live_comms.session_id.as_deref() != Some(id));
+        let live_active = !pending_switch
+            && (self.live_comms.connected
+                || self.live_comms.session_id.is_some()
+                || !self.live_comms.entries.is_empty()
+                || !self.live_comms.stream.is_empty());
+        let current_id = self
+            .comms_ui
+            .selected_session
+            .clone()
+            .or_else(|| self.live_comms.session_id.clone())
+            .or_else(|| self.comms.session_id.clone());
+        let (session_rows, _workspaces) =
+            ledger_build_sessions(&self.access.sessions, current_id.as_deref(), now);
+        let current_row = current_id
+            .as_deref()
+            .and_then(|id| session_rows.iter().find(|session| session.id == id));
+        let fallback_title = if !live_active && !self.comms.entries.is_empty() {
+            "Session log".to_string()
+        } else {
+            "No session yet".to_string()
+        };
+        let current_title = current_row
+            .map(|row| row.title.clone())
+            .unwrap_or_else(|| fallback_title.clone());
+        let current_workspace_path = current_row
+            .map(|row| row.workspace_path.clone())
+            .or_else(|| self.live_comms.workspace.clone())
+            .unwrap_or_default();
+        let current_workspace_name = current_row
+            .map(|row| row.workspace_name.clone())
+            .unwrap_or_else(|| ledger_workspace_name(&current_workspace_path));
+        let current_state = if pending_switch {
+            "Loading"
+        } else if live_active {
+            if current_row.is_some_and(|row| row.running) {
+                "Live"
+            } else {
+                "Done"
+            }
+        } else if !self.comms.entries.is_empty() {
+            "Log"
+        } else {
+            "Offline"
+        };
+        let current_state_live = current_state == "Live";
+        let current_state_colour = if current_state_live { c.live } else { c.muted };
+        let current_id_short = current_id
+            .as_deref()
+            .map(ledger_short_id)
+            .unwrap_or_else(|| "—".to_string());
+        let agents = ledger_build_agents(
+            current_id.as_deref(),
+            &self.access.sessions,
+            self.agent_live,
+            now,
+        );
+        let agents_count = agents.len();
+
+        let width = ui.available_width();
+        let mut agents_clicked = false;
+        let mut refresh_clicked = false;
+        let mut copy_clicked = false;
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 48.0),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(ledger_bold("Comms", 28.0, c.ink));
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "Read the current conversation, the agents behind it, and the work they left behind.",
+                        )
+                        .size(12.5)
+                        .color(c.muted),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    if ledger_action_button(ui, Some(Icon::Document), "Copy all", false, c).clicked() {
+                        copy_clicked = true;
+                    }
+                    if ledger_action_button(ui, Some(Icon::Refresh), "Refresh", false, c).clicked() {
+                        refresh_clicked = true;
+                    }
+                    let agents_active = self.comms_ui.panel_mode != LedgerPanelMode::Transcript;
+                    let label = format!("Agents  {agents_count}");
+                    if ledger_action_button(ui, Some(Icon::Network), &label, agents_active, c).clicked() {
+                        agents_clicked = true;
+                    }
+                });
+            },
+        );
+        if refresh_clicked {
+            actions.push(Action::RefreshComms);
+        }
+        if agents_clicked {
+            self.comms_ui.panel_mode = if self.comms_ui.panel_mode == LedgerPanelMode::Split {
+                LedgerPanelMode::Transcript
+            } else {
+                LedgerPanelMode::Split
+            };
+        }
+        if copy_clicked {
+            let stream_entries = if live_active {
+                self.live_comms.stream.entries()
+            } else {
+                Vec::new()
+            };
+            let entries: &[CommsEntry] = if live_active {
+                &self.live_comms.entries
+            } else if pending_switch {
+                &[]
+            } else {
+                &self.comms.entries
+            };
+            let text = comms_transcript(entries, &stream_entries);
+            if !text.is_empty() {
+                ui.ctx().copy_text(text);
+            }
+        }
+
+        ui.add_space(13.0);
+
+        let follow_now = self.comms_ui.follow_newest;
+        let mut open_picker = false;
+        let mut follow_clicked = false;
+        let mut picker_hit_rect: Option<egui::Rect> = None;
+        egui::Frame::new()
+            .fill(c.raised)
+            .stroke(Stroke::new(1.0, c.line2))
+            .corner_radius(egui::CornerRadius::same(13))
+            .inner_margin(Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.spacing_mut().item_spacing.x = 14.0;
+                let total = ui.available_width();
+                let follow_w = (total * 0.28).clamp(186.0, 236.0);
+                let rest = (total - follow_w - 43.0).max(220.0);
+                let workspace_w = (rest * 0.35).max(150.0);
+                let session_w = (rest - workspace_w).max(150.0);
+                ui.horizontal(|ui| {
+                    let workspace_block = ui.allocate_ui_with_layout(
+                        egui::vec2(workspace_w, 46.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(RichText::new("Workspace").size(12.0).color(c.muted));
+                            let name = ui.add(
+                                Label::new(ledger_bold(&current_workspace_name, 13.0, c.ink))
+                                    .truncate()
+                                    .sense(Sense::click()),
+                            );
+                            let path = ui.add(
+                                Label::new(
+                                    RichText::new(if current_workspace_path.is_empty() {
+                                        "—"
+                                    } else {
+                                        current_workspace_path.as_str()
+                                    })
+                                    .size(12.0)
+                                    .color(c.faint),
+                                )
+                                .truncate()
+                                .sense(Sense::click()),
+                            );
+                            name.clicked() || path.clicked()
+                        },
+                    );
+                    let clicked_ws = workspace_block.inner;
+                    let workspace_rect = workspace_block.response.rect;
+                    let (divider, _) =
+                        ui.allocate_exact_size(egui::vec2(1.0, 38.0), Sense::hover());
+                    ui.painter().rect_filled(divider, 0.0, c.line2);
+                    let session_block = ui.allocate_ui_with_layout(
+                        egui::vec2(session_w, 46.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(RichText::new("Session").size(12.0).color(c.muted));
+                            let mut clicked = false;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(session_w, 19.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    clicked |= ui
+                                        .add(
+                                            Label::new(ledger_bold(&current_title, 13.0, c.ink))
+                                                .truncate()
+                                                .sense(Sense::click()),
+                                        )
+                                        .clicked();
+                                    egui::Frame::new()
+                                        .fill(if current_state_live {
+                                            c.live_bg
+                                        } else {
+                                            c.well
+                                        })
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if current_state_live {
+                                                c.live_border
+                                            } else {
+                                                c.line2
+                                            },
+                                        ))
+                                        .corner_radius(egui::CornerRadius::same(255))
+                                        .inner_margin(Margin::symmetric(6, 1))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(current_state)
+                                                    .size(12.0)
+                                                    .color(current_state_colour),
+                                            );
+                                        });
+                                },
+                            );
+                            let id_label = if current_id.is_some() {
+                                current_id_short.clone()
+                            } else {
+                                "—".to_string()
+                            };
+                            clicked |= ui
+                                .add(
+                                    Label::new(
+                                        RichText::new(id_label)
+                                            .size(12.0)
+                                            .monospace()
+                                            .color(c.faint),
+                                    )
+                                    .truncate()
+                                    .sense(Sense::click()),
+                                )
+                                .clicked();
+                            clicked
+                        },
+                    );
+                    let clicked_session = session_block.inner;
+                    let switch = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(follow_w, 40.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| ledger_follow_switch(ui, follow_now, c),
+                        )
+                        .inner;
+                    picker_hit_rect = Some(workspace_rect.union(session_block.response.rect));
+                    open_picker |= clicked_ws || clicked_session;
+                    follow_clicked |= switch.clicked();
+                });
+            });
+        // egui labels do not expose a click response on every backend. The
+        // source columns are large targets, so treat a pointer click anywhere
+        // in either column as opening the picker as well.
+        let clicked_source_column = ui.ctx().input(|input| {
+            input.pointer.any_click()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| picker_hit_rect.is_some_and(|rect| rect.contains(pos)))
+        });
+        open_picker |= clicked_source_column;
+        if open_picker {
+            self.comms_ui.source_picker_open = true;
+            self.comms_ui.picker_workspace = Some(current_workspace_path.clone());
+            self.comms_ui.source_search.clear();
+        }
+        if follow_clicked {
+            actions.push(Action::SetFollowNewest(!follow_now));
+        }
+
+        if let Some(error) = &self.live_comms.error {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!("Live attach: {error}"))
+                    .size(12.0)
+                    .color(c.warn),
+            );
+        }
+        ui.add_space(13.0);
+        let stage = ui.available_rect_before_wrap();
+        if stage.height() < 80.0 {
+            return actions;
+        }
+        let gap = 13.0;
+        let (transcript_rect, agents_rect) = match self.comms_ui.panel_mode {
+            LedgerPanelMode::Split => {
+                let agents_w = (stage.width() * 0.24).clamp(320.0, 372.0);
+                let transcript = egui::Rect::from_min_max(
+                    stage.min,
+                    egui::pos2(stage.max.x - agents_w - gap, stage.max.y),
+                );
+                let agents = egui::Rect::from_min_max(
+                    egui::pos2(stage.max.x - agents_w, stage.min.y),
+                    stage.max,
+                );
+                (Some(transcript), Some(agents))
+            }
+            LedgerPanelMode::Transcript => (Some(stage), None),
+            LedgerPanelMode::Agents => (None, Some(stage)),
+        };
+        let stream_entries = if live_active {
+            self.live_comms.stream.entries()
+        } else {
+            Vec::new()
+        };
+        let entries: &[CommsEntry] = if live_active {
+            &self.live_comms.entries
+        } else if pending_switch {
+            &[]
+        } else {
+            &self.comms.entries
+        };
+        let session_key = current_id.clone().unwrap_or_default();
+        if let Some(rect) = transcript_rect {
+            ledger_transcript_pane(
+                ui,
+                rect,
+                self.comms_ui,
+                entries,
+                &stream_entries,
+                live_active,
+                pending_switch,
+                self.markdown_cache,
+                self.previews,
+                self.preview_worker,
+                &session_key,
+                c,
+            );
+        }
+        if let Some(rect) = agents_rect {
+            ledger_agents_pane(
+                ui,
+                rect,
+                self.comms_ui,
+                &agents,
+                &current_title,
+                current_state_live,
+                c,
+            );
+        }
+        ui.allocate_rect(stage, Sense::hover());
+        actions
+    }
+
+    fn ledger_picker_modal(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let c = &ledger_colors();
+        let now = now_epoch_ms();
+        let current_id = self
+            .comms_ui
+            .selected_session
+            .clone()
+            .or_else(|| self.live_comms.session_id.clone())
+            .or_else(|| self.comms.session_id.clone());
+        let (rows, workspaces) =
+            ledger_build_sessions(&self.access.sessions, current_id.as_deref(), now);
+        let query = self.comms_ui.source_search.trim().to_lowercase();
+        let ws_matches = |workspace: &LedgerWorkspaceInfo| {
+            query.is_empty()
+                || workspace.name.to_lowercase().contains(&query)
+                || workspace.path.to_lowercase().contains(&query)
+        };
+        let session_matches = |session: &LedgerSessionRow| {
+            session.title.to_lowercase().contains(&query)
+                || session.id.to_lowercase().contains(&query)
+        };
+        let visible_workspaces: Vec<&LedgerWorkspaceInfo> = workspaces
+            .iter()
+            .filter(|workspace| {
+                ws_matches(workspace)
+                    || workspace
+                        .session_indices
+                        .iter()
+                        .any(|index| rows.get(*index).is_some_and(session_matches))
+            })
+            .collect();
+        let preview_path = self
+            .comms_ui
+            .picker_workspace
+            .clone()
+            .filter(|path| {
+                visible_workspaces
+                    .iter()
+                    .any(|workspace| &workspace.path == path)
+            })
+            .or_else(|| {
+                visible_workspaces
+                    .first()
+                    .map(|workspace| workspace.path.clone())
+            })
+            .unwrap_or_default();
+        if !preview_path.is_empty()
+            && self.comms_ui.picker_workspace.as_deref() != Some(&preview_path)
+        {
+            self.comms_ui.picker_workspace = Some(preview_path.clone());
+        }
+        let preview_ws = workspaces
+            .iter()
+            .find(|workspace| workspace.path == preview_path);
+        let workspace_matched = preview_ws.is_some_and(ws_matches);
+        let visible_sessions: Vec<&LedgerSessionRow> = preview_ws
+            .map(|workspace| {
+                workspace
+                    .session_indices
+                    .iter()
+                    .filter_map(|index| rows.get(*index))
+                    .filter(|session| {
+                        query.is_empty() || workspace_matched || session_matches(session)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut choose_workspace: Option<String> = None;
+        let mut choose_session: Option<String> = None;
+        let mut follow_workspace: Option<String> = None;
+        let mut close = false;
+
+        let modal = egui::Modal::new(egui::Id::unique("vn-code-ledger-picker"))
+            .frame(
+                egui::Frame::new()
+                    .fill(c.dialog)
+                    .stroke(Stroke::new(1.0, c.line3))
+                    .corner_radius(egui::CornerRadius::same(15))
+                    .inner_margin(Margin::same(0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(860.0);
+                ui.set_min_height(476.0);
+                ui.set_max_height(476.0);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(20, 15))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(ledger_bold("Observe a session", 18.0, c.ink));
+                                ui.add_space(3.0);
+                                ui.label(
+                                    RichText::new(
+                                        "Pick a workspace for scope, then a session for the exact conversation.",
+                                    )
+                                    .size(12.5)
+                                    .color(c.muted),
+                                );
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                if ledger_icon_only_button(ui, Icon::Close, "Close source picker", c)
+                                    .clicked()
+                                {
+                                    close = true;
+                                }
+                            });
+                        });
+                    });
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(20, 0))
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .fill(c.well)
+                            .stroke(Stroke::new(1.0, c.line2))
+                            .corner_radius(egui::CornerRadius::same(9))
+                            .inner_margin(Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    vn_ui::icons::draw(
+                                        ui.painter(),
+                                        egui::Rect::from_center_size(
+                                            ui.cursor().min + egui::vec2(7.0, 12.0),
+                                            egui::vec2(14.0, 14.0),
+                                        ),
+                                        c.faint,
+                                        Icon::Search,
+                                    );
+                                    ui.add_space(20.0);
+                                    ui.add(
+                                        TextEdit::singleline(&mut self.comms_ui.source_search)
+                                            .frame(egui::Frame::NONE)
+                                            .hint_text("Search workspaces and sessions")
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                });
+                            });
+                    });
+                ui.add_space(10.0);
+                let body_h = 300.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(860.0, body_h),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(260.0, body_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                egui::Frame::new()
+                                    .fill(c.well)
+                                    .inner_margin(Margin::symmetric(8, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("Workspaces")
+                                                    .size(12.0)
+                                                    .color(c.muted),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(
+                                                            visible_workspaces.len().to_string(),
+                                                        )
+                                                        .size(12.0)
+                                                        .color(c.faint),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        ScrollArea::vertical()
+                                            .id_salt("vn-code-ledger-picker-ws")
+                                            .max_width(244.0)
+                                            .max_height(body_h - 58.0)
+                                            .auto_shrink([false, false])
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                if visible_workspaces.is_empty() {
+                                                    ui.add_space(30.0);
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "No workspaces match that search.",
+                                                        )
+                                                        .size(12.0)
+                                                        .color(c.muted),
+                                                    );
+                                                }
+                                                for workspace in &visible_workspaces {
+                                                    if ledger_picker_ws_row(
+                                                        ui,
+                                                        workspace,
+                                                        &preview_path,
+                                                        c,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        choose_workspace =
+                                                            Some(workspace.path.clone());
+                                                    }
+                                                }
+                                            });
+                                    });
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(600.0, body_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                egui::Frame::new()
+                                    .inner_margin(Margin::symmetric(10, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Sessions in {}",
+                                                    preview_ws
+                                                        .map(|workspace| workspace.name.as_str())
+                                                        .unwrap_or("—")
+                                                ))
+                                                .size(12.0)
+                                                .color(c.muted),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(
+                                                            visible_sessions.len().to_string(),
+                                                        )
+                                                        .size(12.0)
+                                                        .color(c.faint),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        ScrollArea::vertical()
+                                            .id_salt("vn-code-ledger-picker-sessions")
+                                            .max_width(580.0)
+                                            .max_height(body_h - 58.0)
+                                            .auto_shrink([false, false])
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                if visible_sessions.is_empty() {
+                                                    ui.add_space(30.0);
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "Nothing in this workspace matches that search.",
+                                                        )
+                                                        .size(12.0)
+                                                        .color(c.muted),
+                                                    );
+                                                }
+                                                for session in &visible_sessions {
+                                                    if ledger_picker_session_row(
+                                                        ui,
+                                                        session,
+                                                        current_id.as_deref(),
+                                                        c,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        choose_session =
+                                                            Some(session.id.clone());
+                                                    }
+                                                }
+                                            });
+                                    });
+                            },
+                        );
+                    },
+                );
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    egui::Frame::new()
+                        .inner_margin(Margin::symmetric(20, 9))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                        RichText::new(
+                                            "Selecting a session pins this view to that conversation",
+                                        )
+                                        .size(12.0)
+                                        .color(c.faint),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(workspace) = preview_ws {
+                                            if self.comms_ui.follow_newest
+                                                && self.live_comms.workspace.as_deref()
+                                                    == Some(workspace.path.as_str())
+                                            {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "● Following newest in {}",
+                                                        workspace.name
+                                                    ))
+                                                    .size(12.0)
+                                                    .color(c.muted),
+                                                );
+                                            } else if ledger_text_button(
+                                                ui,
+                                                &format!("Follow newest in {}", workspace.name),
+                                                false,
+                                                c,
+                                            )
+                                            .clicked()
+                                            {
+                                                follow_workspace = Some(workspace.path.clone());
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                });
+            });
+        if modal.should_close() {
+            close = true;
+        }
+        if let Some(path) = choose_workspace {
+            self.comms_ui.picker_workspace = Some(path);
+            self.comms_ui.source_search.clear();
+        }
+        if let Some(id) = choose_session {
+            self.comms_ui.follow_newest = false;
+            self.comms_ui.selected_session = Some(id.clone());
+            self.comms_ui.source_picker_open = false;
+            actions.push(Action::SelectSession(id));
+            return;
+        }
+        if let Some(path) = follow_workspace {
+            if let Some(workspace) = workspaces.iter().find(|workspace| workspace.path == path)
+                && let Some(session) = workspace
+                    .session_indices
+                    .first()
+                    .and_then(|index| rows.get(*index))
+            {
+                self.comms_ui.follow_newest = true;
+                self.comms_ui.selected_session = None;
+                self.comms_ui.source_picker_open = false;
+                actions.push(Action::SelectSession(session.id.clone()));
+                actions.push(Action::SetFollowNewest(true));
+            }
+            return;
+        }
+        if close {
+            self.comms_ui.source_picker_open = false;
+        }
+    }
+
     fn access_page(&mut self, ui: &mut Ui) -> Vec<Action> {
         let palette = palette(ui.ctx());
         let repo = self
@@ -2060,6 +3134,7 @@ fn relative_age(updated_at_ms: u64) -> String {
 
 /// The shared page heading for a screen that owns its scroll area (Comms).
 /// Matches the shell's page header so both rail screens read as one product.
+#[allow(dead_code)]
 fn page_heading(ui: &mut Ui, title: &str, subtitle: &str, palette: &Palette) {
     ui.add_space(4.0);
     ui.vertical(|ui| {
@@ -2209,6 +3284,7 @@ fn turn_metrics(summary: &TurnSummary) -> String {
     parts.join(" · ")
 }
 
+#[allow(dead_code)]
 fn show_turn_shelf(
     ui: &mut Ui,
     summaries: &BTreeMap<u64, TurnSummary>,
@@ -2302,6 +3378,7 @@ fn show_turn_shelf(
     });
 }
 
+#[allow(dead_code)]
 fn show_turn_row(
     ui: &mut Ui,
     turn: u64,
@@ -3409,6 +4486,1899 @@ fn code_text(code: Option<i32>) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+struct LedgerColors {
+    bg: Color32,
+    title: Color32,
+    rail: Color32,
+    panel: Color32,
+    well: Color32,
+    raised: Color32,
+    line: Color32,
+    line2: Color32,
+    line3: Color32,
+    ink: Color32,
+    ink2: Color32,
+    muted: Color32,
+    faint: Color32,
+    accent: Color32,
+    accent_bg: Color32,
+    accent_border: Color32,
+    live: Color32,
+    live_bg: Color32,
+    live_border: Color32,
+    warn: Color32,
+    violet: Color32,
+    hover: Color32,
+    button: Color32,
+    button_hover: Color32,
+    dialog: Color32,
+    rail_width: f32,
+    topbar_height: f32,
+}
+
+fn ledger_colors() -> LedgerColors {
+    LedgerColors {
+        bg: Color32::from_rgb(0x08, 0x11, 0x1e),
+        title: Color32::from_rgb(0x0a, 0x14, 0x21),
+        rail: Color32::from_rgb(0x08, 0x12, 0x1e),
+        panel: Color32::from_rgb(0x0c, 0x18, 0x27),
+        well: Color32::from_rgb(0x09, 0x14, 0x21),
+        raised: Color32::from_rgb(0x13, 0x24, 0x3a),
+        line: Color32::from_rgb(0x1c, 0x30, 0x44),
+        line2: Color32::from_rgb(0x29, 0x42, 0x5a),
+        line3: Color32::from_rgb(0x35, 0x54, 0x6e),
+        ink: Color32::from_rgb(0xe8, 0xf1, 0xfa),
+        ink2: Color32::from_rgb(0xc6, 0xd5, 0xe5),
+        muted: Color32::from_rgb(0x9b, 0xb0, 0xc6),
+        faint: Color32::from_rgb(0x82, 0x98, 0xad),
+        accent: Color32::from_rgb(0x62, 0xc6, 0xf5),
+        accent_bg: Color32::from_rgba_unmultiplied(98, 198, 245, 26),
+        accent_border: Color32::from_rgba_unmultiplied(98, 198, 245, 84),
+        live: Color32::from_rgb(0x6f, 0xd5, 0xa4),
+        live_bg: Color32::from_rgba_unmultiplied(111, 213, 164, 18),
+        live_border: Color32::from_rgba_unmultiplied(111, 213, 164, 66),
+        warn: Color32::from_rgb(0xe6, 0xbd, 0x70),
+        violet: Color32::from_rgb(0xbe, 0xa9, 0xff),
+        hover: Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+        button: Color32::from_rgb(0x0d, 0x1a, 0x2b),
+        button_hover: Color32::from_rgb(0x13, 0x25, 0x3a),
+        dialog: Color32::from_rgb(0x10, 0x1f, 0x34),
+        rail_width: 220.0,
+        topbar_height: 50.0,
+    }
+}
+
+fn ledger_bold(text: &str, size: f32, color: Color32) -> RichText {
+    RichText::new(text.to_owned())
+        .size(size)
+        .family(vn_ui::fonts::semibold())
+        .color(color)
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn ledger_short_id(id: &str) -> String {
+    let mut short: String = id.chars().take(16).collect();
+    if id.chars().count() > 16 {
+        short.push('…');
+    }
+    short
+}
+
+fn ledger_workspace_name(path: &str) -> String {
+    if path.is_empty() {
+        "No workspace".to_string()
+    } else {
+        Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(path)
+            .to_string()
+    }
+}
+
+fn ledger_clock_hms(ms: u64) -> String {
+    let seconds = (ms / 1_000) % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3_600,
+        (seconds / 60) % 60,
+        seconds % 60
+    )
+}
+
+fn ledger_clock_hhmm(ms: u64) -> String {
+    let seconds = (ms / 1_000) % 86_400;
+    format!("{:02}:{:02}", seconds / 3_600, (seconds / 60) % 60)
+}
+
+fn ledger_elapsed(ms: u64) -> String {
+    let seconds = ms / 1_000;
+    if seconds >= 3_600 {
+        format!("{}h {:02}m", seconds / 3_600, (seconds / 60) % 60)
+    } else if seconds >= 60 {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+fn ledger_clip(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    let mut clipped: String = trimmed.chars().take(max_chars).collect();
+    if trimmed.chars().count() > max_chars {
+        clipped.push('…');
+    }
+    clipped
+}
+
+fn ledger_projection_value<'a>(
+    session: &'a SessionSummary,
+    key: &str,
+) -> Option<&'a serde_json::Value> {
+    session.projections.as_ref()?.get("values")?.get(key)
+}
+
+fn ledger_session_title(session: &SessionSummary) -> String {
+    ledger_projection_value(session, "title")
+        .and_then(serde_json::Value::as_str)
+        .filter(|title| !title.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            session
+                .cwd
+                .as_deref()
+                .map(ledger_workspace_name)
+                .filter(|name| !name.is_empty() && name != "No workspace")
+        })
+        .unwrap_or_else(|| ledger_short_id(&session.session_id))
+}
+
+#[derive(Debug, Clone)]
+struct LedgerCatalogAgent {
+    id: String,
+    name: String,
+    label: String,
+    mode: String,
+    created_at: u64,
+}
+
+fn ledger_catalog(parent: &SessionSummary) -> Vec<LedgerCatalogAgent> {
+    let Some(entries) =
+        ledger_projection_value(parent, "subagentCatalog").and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_str()?.to_string();
+            let label = entry
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let name = entry
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    if label.is_empty() {
+                        ledger_short_id(&id)
+                    } else {
+                        label.clone()
+                    }
+                });
+            let label = if label.is_empty() {
+                name.clone()
+            } else {
+                label
+            };
+            let mode = entry
+                .get("mode")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("continuable")
+                .to_string();
+            let created_at = entry
+                .get("createdAt")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            Some(LedgerCatalogAgent {
+                id,
+                name,
+                label,
+                mode,
+                created_at,
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone)]
+struct LedgerSessionRow {
+    id: String,
+    title: String,
+    workspace_path: String,
+    workspace_name: String,
+    running: bool,
+    updated_label: String,
+    agents: usize,
+}
+
+#[derive(Debug, Clone)]
+struct LedgerWorkspaceInfo {
+    path: String,
+    name: String,
+    session_indices: Vec<usize>,
+    has_live: bool,
+}
+
+fn ledger_build_sessions(
+    sessions: &[SessionSummary],
+    _current_id: Option<&str>,
+    _now: u64,
+) -> (Vec<LedgerSessionRow>, Vec<LedgerWorkspaceInfo>) {
+    let roots: Vec<&SessionSummary> = sessions
+        .iter()
+        .filter(|session| {
+            session.parent_session_id.is_none()
+                && !matches!(session.origin.as_deref(), Some("subagent" | "side"))
+        })
+        .collect();
+    let used: Vec<&SessionSummary> = roots
+        .iter()
+        .copied()
+        .filter(|session| !session.blank)
+        .collect();
+    let base = if used.is_empty() { roots } else { used };
+    let mut rows: Vec<LedgerSessionRow> = Vec::new();
+    let mut workspaces: Vec<LedgerWorkspaceInfo> = Vec::new();
+    for session in base {
+        let workspace_path = session.cwd.clone().unwrap_or_default();
+        let workspace_name = ledger_workspace_name(&workspace_path);
+        let children = sessions
+            .iter()
+            .filter(|child| {
+                child.origin.as_deref() == Some("subagent")
+                    && child.parent_session_id.as_deref() == Some(session.session_id.as_str())
+            })
+            .count();
+        let agents = children.max(ledger_catalog(session).len());
+        let index = rows.len();
+        rows.push(LedgerSessionRow {
+            id: session.session_id.clone(),
+            title: ledger_session_title(session),
+            workspace_path: workspace_path.clone(),
+            workspace_name: workspace_name.clone(),
+            running: session.running,
+            updated_label: relative_age(session.updated_at),
+            agents,
+        });
+        if let Some(workspace) = workspaces
+            .iter_mut()
+            .find(|workspace| workspace.path == workspace_path)
+        {
+            workspace.session_indices.push(index);
+        } else {
+            workspaces.push(LedgerWorkspaceInfo {
+                path: workspace_path,
+                name: workspace_name,
+                session_indices: vec![index],
+                has_live: false,
+            });
+        }
+    }
+    for workspace in &mut workspaces {
+        workspace.has_live = workspace
+            .session_indices
+            .iter()
+            .any(|index| rows.get(*index).is_some_and(|row| row.running));
+    }
+    let current_workspace = _current_id.and_then(|id| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .map(|row| row.workspace_path.clone())
+    });
+    if let Some(path) = current_workspace
+        && let Some(index) = workspaces
+            .iter()
+            .position(|workspace| workspace.path == path)
+    {
+        let workspace = workspaces.remove(index);
+        workspaces.insert(0, workspace);
+    }
+    (rows, workspaces)
+}
+
+#[derive(Debug, Clone)]
+struct LedgerActivityItem {
+    time_ms: Option<u64>,
+    kind: String,
+    text: String,
+}
+
+#[derive(Debug, Clone)]
+struct LedgerAgentInfo {
+    id: String,
+    name: String,
+    label: String,
+    mode: String,
+    status: String,
+    running: bool,
+    external: bool,
+    created_at: u64,
+    ended_at: u64,
+    elapsed: String,
+    tools: usize,
+    replies: usize,
+    prompt: String,
+    outcome: String,
+    progress: String,
+    activity: Vec<LedgerActivityItem>,
+}
+
+fn ledger_build_agents(
+    current_id: Option<&str>,
+    sessions: &[SessionSummary],
+    agent_live: &BTreeMap<String, LiveComms>,
+    now_ms: u64,
+) -> Vec<LedgerAgentInfo> {
+    let Some(parent_id) = current_id else {
+        return Vec::new();
+    };
+    let parent = sessions
+        .iter()
+        .find(|session| session.session_id == parent_id);
+    let catalog = parent.map(ledger_catalog).unwrap_or_default();
+    let mut agents = Vec::new();
+    let mut seen = BTreeSet::new();
+    for child in sessions.iter().filter(|session| {
+        session.origin.as_deref() == Some("subagent")
+            && session.parent_session_id.as_deref() == Some(parent_id)
+    }) {
+        seen.insert(child.session_id.clone());
+        let catalog_entry = catalog.iter().find(|entry| entry.id == child.session_id);
+        let name = catalog_entry
+            .map(|entry| entry.name.clone())
+            .unwrap_or_else(|| ledger_short_id(&child.session_id));
+        let label = catalog_entry
+            .map(|entry| entry.label.clone())
+            .filter(|label| !label.trim().is_empty())
+            .unwrap_or_else(|| ledger_session_title(child));
+        let mode = catalog_entry
+            .map(|entry| entry.mode.clone())
+            .unwrap_or_else(|| "continuable".to_string());
+        let live = agent_live.get(&child.session_id);
+        let created_at = catalog_entry
+            .map(|entry| entry.created_at)
+            .filter(|created| *created > 0)
+            .or_else(|| live.and_then(|live| live.created_at))
+            .unwrap_or(child.updated_at);
+        let stream_entries = live.map(|live| live.stream.entries()).unwrap_or_default();
+        let mut tools = 0_usize;
+        let mut replies = 0_usize;
+        let mut prompt = String::new();
+        let mut outcome = String::new();
+        let mut progress = String::new();
+        let mut last_ms = None;
+        let mut activity = Vec::new();
+        if let Some(live) = live {
+            for entry in live.entries.iter().chain(stream_entries.iter()) {
+                if let Some(time) = entry.time_ms {
+                    last_ms = Some(last_ms.map_or(time, |old: u64| old.max(time)));
+                }
+                match &entry.kind {
+                    EntryKind::User { text, .. } => {
+                        if prompt.is_empty() && !text.trim().is_empty() {
+                            prompt = ledger_clip(text, 420);
+                        }
+                    }
+                    EntryKind::Assistant { text, .. } if !text.trim().is_empty() => {
+                        replies += 1;
+                        outcome = ledger_clip(text, 520);
+                        activity.push(LedgerActivityItem {
+                            time_ms: entry.time_ms,
+                            kind: "reply".to_string(),
+                            text: comms_preview(text, 72),
+                        });
+                    }
+                    EntryKind::Thinking { text } if !text.trim().is_empty() => {
+                        activity.push(LedgerActivityItem {
+                            time_ms: entry.time_ms,
+                            kind: "think".to_string(),
+                            text: comms_preview(text, 72),
+                        });
+                    }
+                    EntryKind::Tool(call) => {
+                        tools += 1;
+                        let preview = tool_call_preview(&call.arguments);
+                        let text = if preview.trim().is_empty() {
+                            call.name.clone()
+                        } else {
+                            preview
+                        };
+                        activity.push(LedgerActivityItem {
+                            time_ms: entry.time_ms,
+                            kind: call.name.clone(),
+                            text: comms_preview(&text, 72),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if activity.len() > 4 {
+            let excess = activity.len() - 4;
+            activity.drain(0..excess);
+        }
+        if live.is_some_and(|live| live.stream.is_active()) && !outcome.is_empty() {
+            progress = ledger_clip(&outcome, 360);
+        } else if let Some(last) = activity.last() {
+            progress = last.text.clone();
+        }
+        let running = child.running;
+        let ended_at = if running {
+            now_ms
+        } else {
+            last_ms.unwrap_or(child.updated_at)
+        };
+        let status = if running {
+            "Working".to_string()
+        } else {
+            "Done".to_string()
+        };
+        agents.push(LedgerAgentInfo {
+            id: child.session_id.clone(),
+            name,
+            label,
+            mode,
+            status,
+            running,
+            external: false,
+            created_at,
+            ended_at,
+            elapsed: ledger_elapsed(ended_at.saturating_sub(created_at)),
+            tools,
+            replies,
+            prompt,
+            outcome: if running { String::new() } else { outcome },
+            progress,
+            activity,
+        });
+    }
+    for entry in catalog {
+        if seen.contains(&entry.id) {
+            continue;
+        }
+        agents.push(LedgerAgentInfo {
+            id: entry.id,
+            name: entry.name,
+            label: entry.label,
+            mode: entry.mode,
+            status: "External".to_string(),
+            running: false,
+            external: true,
+            created_at: entry.created_at,
+            ended_at: entry.created_at,
+            elapsed: "—".to_string(),
+            tools: 0,
+            replies: 0,
+            prompt: String::new(),
+            outcome: String::new(),
+            progress: String::new(),
+            activity: Vec::new(),
+        });
+    }
+    agents.sort_by(|left, right| {
+        left.created_at
+            .cmp(&right.created_at)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    agents
+}
+
+fn ledger_action_button(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    active: bool,
+    c: &LedgerColors,
+) -> egui::Response {
+    let font = egui::FontId::proportional(12.5);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), c.ink2)
+        .size()
+        .x;
+    let width = if icon.is_some() {
+        20.0 + 14.0 + 6.0 + text_w
+    } else {
+        20.0 + text_w
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
+    let fill = if active {
+        c.accent_bg
+    } else if response.hovered() {
+        c.button_hover
+    } else {
+        c.button
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(8),
+        fill,
+        Stroke::new(1.0, if active { c.accent_border } else { c.line2 }),
+        egui::StrokeKind::Inside,
+    );
+    let mut x = rect.min.x + 10.0;
+    if let Some(icon) = icon {
+        vn_ui::icons::draw(
+            ui.painter(),
+            egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 7.0), egui::vec2(14.0, 14.0)),
+            if active { c.accent } else { c.muted },
+            icon,
+        );
+        x += 20.0;
+    }
+    ui.painter().text(
+        egui::pos2(x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        if active { c.ink } else { c.ink2 },
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn ledger_text_button(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    c: &LedgerColors,
+) -> egui::Response {
+    let font = egui::FontId::proportional(12.0);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), c.ink2)
+        .size()
+        .x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(text_w + 18.0, 26.0), Sense::click());
+    let fill = if selected {
+        Color32::from_rgb(0x1a, 0x32, 0x4a)
+    } else if response.hovered() {
+        c.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(6),
+        fill,
+        if selected {
+            Stroke::new(1.0, c.accent_border)
+        } else {
+            Stroke::NONE
+        },
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        if selected { c.ink } else { c.muted },
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn ledger_icon_only_button(
+    ui: &mut Ui,
+    icon: Icon,
+    tooltip: &str,
+    c: &LedgerColors,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(7),
+        if response.hovered() {
+            c.button_hover
+        } else {
+            Color32::TRANSPARENT
+        },
+        if response.hovered() {
+            Stroke::new(1.0, c.line2)
+        } else {
+            Stroke::NONE
+        },
+        egui::StrokeKind::Inside,
+    );
+    vn_ui::icons::draw(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0)),
+        c.muted,
+        icon,
+    );
+    response.on_hover_text(tooltip)
+}
+
+fn ledger_follow_switch(ui: &mut Ui, checked: bool, c: &LedgerColors) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(9),
+            c.hover,
+            Stroke::new(1.0, c.line2),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let track = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 4.0, rect.center().y - 9.0),
+        egui::vec2(32.0, 18.0),
+    );
+    ui.painter().rect(
+        track,
+        egui::CornerRadius::same(255),
+        if checked {
+            Color32::from_rgba_unmultiplied(98, 198, 245, 45)
+        } else {
+            Color32::from_rgb(0x0a, 0x16, 0x24)
+        },
+        Stroke::new(1.0, if checked { c.accent_border } else { c.line2 }),
+        egui::StrokeKind::Inside,
+    );
+    let thumb_x = track.min.x + 2.0 + if checked { 14.0 } else { 0.0 };
+    ui.painter().circle_filled(
+        egui::pos2(thumb_x + 6.0, track.center().y),
+        6.0,
+        if checked {
+            c.accent
+        } else {
+            Color32::from_rgb(0x7f, 0x96, 0xad)
+        },
+    );
+    ui.painter().text(
+        egui::pos2(track.max.x + 9.0, rect.center().y - 7.0),
+        egui::Align2::LEFT_CENTER,
+        if checked {
+            "Following newest"
+        } else {
+            "Pinned view"
+        },
+        egui::FontId::proportional(12.5),
+        c.ink2,
+    );
+    if width > 190.0 {
+        ui.painter().text(
+            egui::pos2(track.max.x + 9.0, rect.center().y + 9.0),
+            egui::Align2::LEFT_CENTER,
+            if checked {
+                "Newest in this workspace"
+            } else {
+                "Selection stays put"
+            },
+            egui::FontId::proportional(12.0),
+            c.faint,
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn ledger_picker_ws_row(
+    ui: &mut Ui,
+    workspace: &LedgerWorkspaceInfo,
+    selected_path: &str,
+    c: &LedgerColors,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.0), Sense::click());
+    let selected = workspace.path == selected_path;
+    if selected {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(8),
+            c.accent_bg,
+            Stroke::new(1.0, c.accent_border),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(8), c.hover);
+    }
+    let glyph = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 7.0, rect.center().y - 14.0),
+        egui::vec2(28.0, 28.0),
+    );
+    ui.painter().rect(
+        glyph,
+        egui::CornerRadius::same(7),
+        if selected { c.accent_bg } else { c.well },
+        Stroke::new(1.0, if selected { c.accent_border } else { c.line }),
+        egui::StrokeKind::Inside,
+    );
+    vn_ui::icons::draw(
+        ui.painter(),
+        glyph.shrink(7.0),
+        if selected { c.accent } else { c.faint },
+        Icon::Folder,
+    );
+    let text_x = rect.min.x + 44.0;
+    ui.painter().text(
+        egui::pos2(text_x, rect.center().y - 9.0),
+        egui::Align2::LEFT_CENTER,
+        ledger_clip(&workspace.name, 28),
+        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        if selected { c.ink } else { c.ink2 },
+    );
+    ui.painter().text(
+        egui::pos2(text_x, rect.center().y + 9.0),
+        egui::Align2::LEFT_CENTER,
+        ledger_clip(&workspace.path, 30),
+        egui::FontId::proportional(12.0),
+        c.faint,
+    );
+    let count = workspace.session_indices.len();
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(rect.max.x - 26.0, rect.center().y - 9.5),
+        egui::vec2(19.0, 19.0),
+    );
+    ui.painter().rect(
+        pill,
+        egui::CornerRadius::same(5),
+        c.well,
+        Stroke::new(1.0, c.line),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        pill.center(),
+        egui::Align2::CENTER_CENTER,
+        count.to_string(),
+        egui::FontId::proportional(12.0),
+        c.muted,
+    );
+    if workspace.has_live {
+        ui.painter()
+            .circle_filled(egui::pos2(pill.min.x - 7.0, pill.center().y), 3.0, c.live);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn ledger_picker_session_row(
+    ui: &mut Ui,
+    session: &LedgerSessionRow,
+    current_id: Option<&str>,
+    c: &LedgerColors,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 58.0), Sense::click());
+    let current = current_id == Some(session.id.as_str());
+    if current {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(9),
+            Color32::from_rgba_unmultiplied(98, 198, 245, 19),
+            Stroke::new(1.0, c.accent_border),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(9), c.hover);
+    }
+    let dot = egui::pos2(rect.min.x + 14.0, rect.min.y + 17.0);
+    ui.painter()
+        .circle_filled(dot, 4.0, if session.running { c.live } else { c.muted });
+    let text_x = rect.min.x + 27.0;
+    let text_right = rect.max.x - 70.0;
+    let state = if session.running { "Live" } else { "Done" };
+    let state_colour = if session.running { c.live } else { c.muted };
+    let pill_w = 46.0;
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(text_right - pill_w, rect.min.y + 7.0),
+        egui::vec2(pill_w, 19.0),
+    );
+    let title_width = (pill.min.x - 8.0 - text_x).max(80.0);
+    let title = ledger_clip(&session.title, ((title_width / 6.4) as usize).clamp(14, 60));
+    ui.painter().text(
+        egui::pos2(text_x, rect.min.y + 16.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        if current { c.ink } else { c.ink2 },
+    );
+    ui.painter().rect(
+        pill,
+        egui::CornerRadius::same(255),
+        if session.running { c.live_bg } else { c.well },
+        Stroke::new(
+            1.0,
+            if session.running {
+                c.live_border
+            } else {
+                c.line2
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        pill.center(),
+        egui::Align2::CENTER_CENTER,
+        state,
+        egui::FontId::proportional(12.0),
+        state_colour,
+    );
+    let meta = format!(
+        "{} · {} subagent{}",
+        ledger_short_id(&session.id),
+        session.agents,
+        if session.agents == 1 { "" } else { "s" }
+    );
+    ui.painter().text(
+        egui::pos2(text_x, rect.min.y + 38.0),
+        egui::Align2::LEFT_CENTER,
+        ledger_clip(&meta, 52),
+        egui::FontId::proportional(12.0),
+        c.faint,
+    );
+    ui.painter().text(
+        egui::pos2(rect.max.x - 10.0, rect.min.y + 16.0),
+        egui::Align2::RIGHT_CENTER,
+        &session.updated_label,
+        egui::FontId::proportional(12.0),
+        c.faint,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn ledger_vn_palette(c: &LedgerColors) -> Palette {
+    let mut palette = Palette::dark(vn_ui::theme::Accent::AZURE);
+    palette.bg = c.bg;
+    palette.surface = c.panel;
+    palette.surface_2 = c.well;
+    palette.surface_3 = c.raised;
+    palette.border = c.line;
+    palette.border_2 = c.line2;
+    palette.text = c.ink;
+    palette.text_2 = c.ink2;
+    palette.text_3 = c.muted;
+    palette.text_4 = c.faint;
+    palette.accent = c.accent;
+    palette.accent_2 = c.accent;
+    palette.accent_fg = c.bg;
+    palette.accent_bg = c.accent_bg;
+    palette.accent_border = c.accent_border;
+    palette.ok = c.live;
+    palette.ok_bg = c.live_bg;
+    palette.ok_border = c.live_border;
+    palette.warn = c.warn;
+    palette.warn_bg = c.raised;
+    palette.warn_border = c.line2;
+    palette.danger = Color32::from_rgb(0xf0, 0x8f, 0x86);
+    palette.tool = c.violet;
+    palette.tool_bg = Color32::from_rgba_unmultiplied(190, 169, 255, 24);
+    palette.tool_border = Color32::from_rgba_unmultiplied(190, 169, 255, 66);
+    palette.scroll = c.line2;
+    palette.scroll_hover = c.line3;
+    palette
+}
+
+fn ledger_panel_toggle(
+    ui: &mut Ui,
+    pointing_left: bool,
+    pressed: bool,
+    tooltip: &str,
+    c: &LedgerColors,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(7),
+        if pressed {
+            c.accent_bg
+        } else if response.hovered() {
+            c.button_hover
+        } else {
+            c.button
+        },
+        Stroke::new(1.0, if pressed { c.accent_border } else { c.line2 }),
+        egui::StrokeKind::Inside,
+    );
+    let icon = if pointing_left {
+        Icon::ChevronLeft
+    } else {
+        Icon::ChevronRight
+    };
+    let shift = if pointing_left { -3.0 } else { 3.0 };
+    for dx in [-3.0_f32, 3.0_f32] {
+        vn_ui::icons::draw(
+            ui.painter(),
+            egui::Rect::from_center_size(
+                egui::pos2(rect.center().x + dx + shift, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            ),
+            if pressed { c.accent } else { c.muted },
+            icon,
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.on_hover_text(tooltip)
+}
+
+fn ledger_turn_toggle(ui: &mut Ui, expanded: bool, c: &LedgerColors) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(64.0, 24.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(6),
+            c.hover,
+            Stroke::new(1.0, c.line2),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let cx = rect.min.x + 12.0;
+    let cy = rect.center().y;
+    let points = if expanded {
+        vec![
+            (egui::pos2(cx - 4.0, cy + 2.0), egui::pos2(cx, cy - 2.0)),
+            (egui::pos2(cx, cy - 2.0), egui::pos2(cx + 4.0, cy + 2.0)),
+        ]
+    } else {
+        vec![
+            (egui::pos2(cx - 4.0, cy - 2.0), egui::pos2(cx, cy + 2.0)),
+            (egui::pos2(cx, cy + 2.0), egui::pos2(cx + 4.0, cy - 2.0)),
+        ]
+    };
+    for (a, b) in points {
+        ui.painter().line_segment([a, b], Stroke::new(1.5, c.muted));
+    }
+    ui.painter().text(
+        egui::pos2(rect.min.x + 22.0, cy),
+        egui::Align2::LEFT_CENTER,
+        "Turns",
+        egui::FontId::new(12.0, vn_ui::fonts::semibold()),
+        c.muted,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.on_hover_text(if expanded {
+        "Collapse turns"
+    } else {
+        "Expand turns"
+    })
+}
+
+fn ledger_turn_row(
+    ui: &mut Ui,
+    turn: u64,
+    summary: &TurnSummary,
+    selected: bool,
+    c: &LedgerColors,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::click());
+    if selected {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(7),
+            Color32::from_rgba_unmultiplied(98, 198, 245, 24),
+            Stroke::new(1.0, c.accent_border),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(7), c.hover);
+    }
+    let text_colour = if selected { c.ink } else { c.ink2 };
+    ui.painter().text(
+        egui::pos2(rect.min.x + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("Turn {turn}"),
+        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        text_colour,
+    );
+    let mut metrics = turn_metrics(summary);
+    if summary.active {
+        if !metrics.is_empty() {
+            metrics.push_str(" · ");
+        }
+        metrics.push_str("in progress");
+    }
+    ui.painter().text(
+        egui::pos2(rect.max.x - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        ledger_clip(&metrics, 84),
+        egui::FontId::proportional(12.0),
+        if selected { c.muted } else { c.faint },
+    );
+    if summary.active {
+        let dot = egui::pos2(rect.min.x + 68.0, rect.center().y);
+        ui.painter().circle_filled(dot, 3.0, c.live);
+        ui.painter().text(
+            egui::pos2(dot.x + 9.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "live",
+            egui::FontId::proportional(12.0),
+            c.live,
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+// The pane owns its drawing inputs explicitly so no state cache is global.
+#[allow(clippy::too_many_arguments)]
+fn ledger_transcript_pane(
+    parent: &mut Ui,
+    rect: egui::Rect,
+    state: &mut CommsUiState,
+    entries: &[CommsEntry],
+    stream_entries: &[CommsEntry],
+    live_active: bool,
+    pending_switch: bool,
+    markdown_cache: &mut MarkdownCache,
+    previews: &mut PreviewCache,
+    preview_worker: &PreviewWorker,
+    session_key: &str,
+    c: &LedgerColors,
+) {
+    let painter = parent.painter().clone();
+    painter.rect(
+        rect,
+        egui::CornerRadius::same(14),
+        c.panel,
+        Stroke::new(1.0, c.line2),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(1.0);
+    let clip = inner.intersect(parent.clip_rect());
+    let toolbar = egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), 54.0));
+    let mut bar = parent.new_child(
+        egui::UiBuilder::new()
+            .max_rect(toolbar.shrink2(egui::vec2(13.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    bar.set_clip_rect(clip);
+    bar.spacing_mut().item_spacing.x = 2.0;
+    for option in CommsFilter::ALL {
+        if ledger_text_button(&mut bar, option.label(), state.filter == option, c).clicked() {
+            state.filter = option;
+        }
+    }
+    bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let expanded = state.panel_mode == LedgerPanelMode::Transcript;
+        if ledger_panel_toggle(
+            ui,
+            expanded,
+            expanded,
+            if expanded {
+                "Restore split view"
+            } else {
+                "Expand transcript to full width"
+            },
+            c,
+        )
+        .clicked()
+        {
+            state.panel_mode = if expanded {
+                LedgerPanelMode::Split
+            } else {
+                LedgerPanelMode::Transcript
+            };
+        }
+        egui::Frame::new()
+            .fill(c.well)
+            .stroke(Stroke::new(1.0, c.line))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.set_width(214.0);
+                ui.add(
+                    TextEdit::singleline(&mut state.search)
+                        .frame(egui::Frame::NONE)
+                        .hint_text("Search this session")
+                        .desired_width(f32::INFINITY),
+                );
+            });
+    });
+    painter.line_segment(
+        [
+            egui::pos2(inner.min.x, toolbar.max.y - 0.5),
+            egui::pos2(inner.max.x, toolbar.max.y - 0.5),
+        ],
+        Stroke::new(1.0, c.line),
+    );
+
+    let summaries = summarize_turns(entries, stream_entries, live_active);
+    let turn_count = summaries.len();
+    let active_turn = state
+        .selected_turn
+        .filter(|turn| summaries.contains_key(turn))
+        .or_else(|| summaries.keys().next_back().copied());
+    let query = state.search.trim().to_lowercase();
+    let rows_total = turn_count * 30 + turn_count.saturating_sub(1) * 3;
+    let list_height = rows_total.min(107) as f32;
+    let shelf_h = if turn_count == 0 {
+        0.0
+    } else if state.turns_collapsed {
+        43.0
+    } else {
+        10.0 + 24.0 + 6.0 + list_height + 9.0
+    };
+    if shelf_h > 0.0 {
+        let shelf = egui::Rect::from_min_size(
+            egui::pos2(inner.min.x, toolbar.max.y),
+            egui::vec2(inner.width(), shelf_h),
+        );
+        painter.rect_filled(shelf, 0.0, Color32::from_rgba_unmultiplied(6, 15, 26, 78));
+        painter.line_segment(
+            [
+                egui::pos2(inner.min.x, shelf.max.y - 0.5),
+                egui::pos2(inner.max.x, shelf.max.y - 0.5),
+            ],
+            Stroke::new(1.0, c.line),
+        );
+        let mut header = parent.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(
+                    egui::pos2(inner.min.x + 13.0, shelf.min.y + 10.0),
+                    egui::vec2(inner.width() - 26.0, 24.0),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        header.set_clip_rect(clip);
+        header.spacing_mut().item_spacing.x = 0.0;
+        if ledger_turn_toggle(&mut header, !state.turns_collapsed, c).clicked() {
+            state.turns_collapsed = !state.turns_collapsed;
+        }
+        let mut summary_text = if !query.is_empty() {
+            let matches = entries
+                .iter()
+                .chain(stream_entries.iter())
+                .filter(|entry| {
+                    entry.is_row()
+                        && state.filter.accepts(entry)
+                        && entry_matches_query(entry, &query)
+                })
+                .count();
+            let turns_with_matches = summaries
+                .keys()
+                .filter(|turn| {
+                    entries.iter().chain(stream_entries.iter()).any(|entry| {
+                        entry.turn == Some(**turn)
+                            && entry.is_row()
+                            && state.filter.accepts(entry)
+                            && entry_matches_query(entry, &query)
+                    })
+                })
+                .count();
+            format!(
+                "{matches} {} across {turns_with_matches} {}",
+                if matches == 1 { "match" } else { "matches" },
+                if turns_with_matches == 1 {
+                    "turn"
+                } else {
+                    "turns"
+                }
+            )
+        } else if state.turns_collapsed {
+            match active_turn.and_then(|turn| summaries.get(&turn).map(|summary| (turn, summary))) {
+                Some((turn, summary)) => {
+                    let mut metrics = turn_metrics(summary);
+                    if summary.active {
+                        if !metrics.is_empty() {
+                            metrics.push_str(" · ");
+                        }
+                        metrics.push_str("in progress");
+                    }
+                    format!("Turn {turn} · {metrics}")
+                }
+                None => "No turns yet".to_string(),
+            }
+        } else {
+            format!(
+                "{turn_count} {} · newest at the bottom",
+                if turn_count == 1 { "turn" } else { "turns" }
+            )
+        };
+        summary_text = ledger_clip(&summary_text, 80);
+        header.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(&summary_text).size(12.0).color(c.faint));
+        });
+        if !state.turns_collapsed {
+            let list_rect = egui::Rect::from_min_size(
+                egui::pos2(inner.min.x + 13.0, shelf.min.y + 40.0),
+                egui::vec2(inner.width() - 26.0, list_height),
+            );
+            let mut list = parent.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(list_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            list.set_clip_rect(clip);
+            list.spacing_mut().item_spacing.y = 3.0;
+            ScrollArea::vertical()
+                .id_salt("vn-code-ledger-turn-list")
+                .auto_shrink([false, false])
+                .show(&mut list, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (turn, summary) in &summaries {
+                        let selected = query.is_empty() && Some(*turn) == active_turn;
+                        if ledger_turn_row(ui, *turn, summary, selected, c).clicked() {
+                            state.selected_turn = Some(*turn);
+                            state.search.clear();
+                            state.filter = CommsFilter::All;
+                        }
+                    }
+                });
+        }
+    }
+
+    let scroll_rect =
+        egui::Rect::from_min_max(egui::pos2(inner.min.x, toolbar.max.y + shelf_h), inner.max);
+    let mut scroll_ui = parent.new_child(
+        egui::UiBuilder::new()
+            .max_rect(scroll_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    scroll_ui.set_clip_rect(clip.intersect(scroll_rect));
+    scroll_ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    let palette = ledger_vn_palette(c);
+    let source = TranscriptSource {
+        workspace: "—",
+        conversation: session_key,
+    };
+    let mut visible: Vec<(usize, &CommsEntry, bool)> = Vec::new();
+    for entry in entries.iter() {
+        if !entry.is_row()
+            || !state.filter.accepts(entry)
+            || (!query.is_empty() && !entry_matches_query(entry, &query))
+            || (query.is_empty()
+                && active_turn.is_some()
+                && entry.turn.is_some()
+                && entry.turn != active_turn)
+        {
+            continue;
+        }
+        visible.push((visible.len(), entry, false));
+    }
+    for entry in stream_entries {
+        if !entry.is_row()
+            || !state.filter.accepts(entry)
+            || (!query.is_empty() && !entry_matches_query(entry, &query))
+            || (query.is_empty()
+                && active_turn.is_some()
+                && entry.turn.is_some()
+                && entry.turn != active_turn)
+        {
+            continue;
+        }
+        let index = visible.len();
+        visible.push((index, entry, true));
+    }
+    ScrollArea::vertical()
+        .id_salt(("vn-code-ledger-transcript", session_key))
+        .auto_shrink([false, false])
+        .show(&mut scroll_ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(Margin {
+                    left: 16,
+                    right: 16,
+                    top: 14,
+                    bottom: 26,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    if visible.is_empty() {
+                        ui.add_space(38.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(ledger_bold(
+                                if pending_switch {
+                                    "Switching conversation…"
+                                } else if !query.is_empty() {
+                                    "No matching entries"
+                                } else if state.filter == CommsFilter::Issues {
+                                    "No issues in this turn"
+                                } else {
+                                    "Nothing to show yet"
+                                },
+                                13.0,
+                                c.ink2,
+                            ));
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(if pending_switch {
+                                    "Waiting for the first snapshot from the selected session."
+                                } else if !query.is_empty() {
+                                    "Try a shorter query or clear the filter."
+                                } else {
+                                    "The selected session has not produced this kind of activity yet."
+                                })
+                                .size(12.0)
+                                .color(c.muted),
+                            );
+                        });
+                    }
+                    let mut row_ctx = RowContext {
+                        palette: &palette,
+                        source: &source,
+                        markdown_cache,
+                        previews,
+                        preview_worker,
+                    };
+                    let mut last_turn = None;
+                    for (index, entry, streaming) in visible {
+                        if !query.is_empty() && entry.turn.is_some() && entry.turn != last_turn {
+                            last_turn = entry.turn;
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("Turn {}", entry.turn.unwrap_or(0)))
+                                    .size(12.0)
+                                    .color(c.muted),
+                            );
+                            ui.add_space(2.0);
+                        }
+                        show_comms_entry(ui, index, entry, streaming, &mut row_ctx);
+                    }
+                });
+        });
+}
+
+fn ledger_agent_root_row(
+    ui: &mut Ui,
+    session_title: &str,
+    live: bool,
+    state_label: &str,
+    c: &LedgerColors,
+) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 48.0), Sense::hover());
+    let glyph = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 8.0, rect.center().y - 14.0),
+        egui::vec2(28.0, 28.0),
+    );
+    ui.painter().rect(
+        glyph,
+        egui::CornerRadius::same(8),
+        c.accent_bg,
+        Stroke::new(1.0, c.accent_border),
+        egui::StrokeKind::Inside,
+    );
+    vn_ui::icons::draw(ui.painter(), glyph.shrink(7.0), c.accent, Icon::Spark);
+    ui.painter().text(
+        egui::pos2(rect.min.x + 46.0, rect.center().y - 8.0),
+        egui::Align2::LEFT_CENTER,
+        "lead",
+        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        c.ink,
+    );
+    ui.painter().text(
+        egui::pos2(rect.min.x + 46.0, rect.center().y + 9.0),
+        egui::Align2::LEFT_CENTER,
+        ledger_clip(
+            &format!("{session_title} · root agent"),
+            (((rect.width() - 46.0 - 70.0) / 6.2) as usize).clamp(16, 60),
+        ),
+        egui::FontId::proportional(12.0),
+        c.muted,
+    );
+    let colour = if live { c.live } else { c.muted };
+    ui.painter()
+        .circle_filled(egui::pos2(rect.max.x - 56.0, rect.center().y), 3.0, colour);
+    ui.painter().text(
+        egui::pos2(rect.max.x - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        state_label,
+        egui::FontId::proportional(12.0),
+        colour,
+    );
+}
+
+fn ledger_agent_block(
+    ui: &mut Ui,
+    agent: &LedgerAgentInfo,
+    state: &mut CommsUiState,
+    c: &LedgerColors,
+) {
+    let expanded = state.expanded_agents.contains(&agent.id);
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 50.0), Sense::click());
+    if expanded {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(9),
+            c.well,
+            Stroke::new(1.0, c.line2),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(9), c.hover);
+    }
+    let cx = rect.min.x + 12.0;
+    let cy = rect.center().y;
+    let stroke = Stroke::new(1.4, c.faint);
+    if expanded {
+        ui.painter().line_segment(
+            [
+                egui::pos2(cx - 3.0, cy - 2.0),
+                egui::pos2(cx + 1.0, cy + 2.0),
+            ],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(cx + 1.0, cy + 2.0),
+                egui::pos2(cx + 5.0, cy - 2.0),
+            ],
+            stroke,
+        );
+    } else {
+        ui.painter()
+            .line_segment([egui::pos2(cx, cy - 4.0), egui::pos2(cx + 4.0, cy)], stroke);
+        ui.painter()
+            .line_segment([egui::pos2(cx + 4.0, cy), egui::pos2(cx, cy + 4.0)], stroke);
+    }
+    let glyph = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 24.0, cy - 12.5),
+        egui::vec2(25.0, 25.0),
+    );
+    let (glyph_fill, glyph_stroke, glyph_colour) = if agent.running {
+        (c.raised, c.warn, c.warn)
+    } else if agent.external {
+        (c.well, c.line2, c.muted)
+    } else {
+        (c.live_bg, c.live_border, c.live)
+    };
+    ui.painter().rect(
+        glyph,
+        egui::CornerRadius::same(7),
+        glyph_fill,
+        Stroke::new(1.0, glyph_stroke),
+        egui::StrokeKind::Inside,
+    );
+    vn_ui::icons::draw(ui.painter(), glyph.shrink(5.5), glyph_colour, Icon::Chip);
+    let text_x = rect.min.x + 57.0;
+    let side_w = 68.0;
+    let available = (rect.width() - 57.0 - side_w - 12.0).max(80.0);
+    let max_chars = ((available / 7.2) as usize).clamp(14, 38);
+    let title = ledger_clip(&format!("{}  {}", agent.name, agent.mode), max_chars);
+    ui.painter().text(
+        egui::pos2(text_x, cy - 9.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::new(12.0, egui::FontFamily::Monospace),
+        c.ink,
+    );
+    let label = ledger_clip(&agent.label, max_chars.saturating_add(4));
+    ui.painter().text(
+        egui::pos2(text_x, cy + 9.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        c.muted,
+    );
+    let status_colour = if agent.running {
+        c.warn
+    } else if agent.external {
+        c.muted
+    } else {
+        c.live
+    };
+    ui.painter().circle_filled(
+        egui::pos2(rect.max.x - side_w + 2.0, cy - 8.0),
+        3.0,
+        status_colour,
+    );
+    ui.painter().text(
+        egui::pos2(rect.max.x - 8.0, cy - 8.0),
+        egui::Align2::RIGHT_CENTER,
+        &agent.status,
+        egui::FontId::proportional(12.0),
+        status_colour,
+    );
+    ui.painter().text(
+        egui::pos2(rect.max.x - 8.0, cy + 9.0),
+        egui::Align2::RIGHT_CENTER,
+        &agent.elapsed,
+        egui::FontId::proportional(12.0),
+        c.faint,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.clicked() {
+        if expanded {
+            state.expanded_agents.remove(&agent.id);
+        } else {
+            state.expanded_agents.insert(agent.id.clone());
+        }
+    }
+    if !state.expanded_agents.contains(&agent.id) {
+        return;
+    }
+    egui::Frame::new()
+        .inner_margin(Margin {
+            left: 47,
+            right: 8,
+            top: 8,
+            bottom: 10,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let section_label = if agent.running { "Now" } else { "Outcome" };
+            let narrative = if agent.running {
+                if agent.progress.is_empty() {
+                    "Waiting for the first block…"
+                } else {
+                    agent.progress.as_str()
+                }
+            } else if agent.outcome.is_empty() {
+                if agent.external {
+                    "No local transcript was captured for this agent."
+                } else {
+                    "No final reply was recorded."
+                }
+            } else {
+                agent.outcome.as_str()
+            };
+            ui.label(RichText::new(section_label).size(12.0).color(c.muted));
+            ui.add_space(3.0);
+            ui.add(
+                Label::new(RichText::new(narrative).size(12.5).color(c.ink2))
+                    .wrap()
+                    .selectable(true),
+            );
+            ui.add_space(6.0);
+            let facts = if agent.external {
+                format!("Started {}", ledger_clock_hms(agent.created_at))
+            } else {
+                format!(
+                    "{} → {}    {} tool call{}    {} repl{}",
+                    ledger_clock_hms(agent.created_at),
+                    ledger_clock_hms(agent.ended_at),
+                    agent.tools,
+                    if agent.tools == 1 { "" } else { "s" },
+                    agent.replies,
+                    if agent.replies == 1 { "y" } else { "ies" }
+                )
+            };
+            ui.label(RichText::new(facts).size(12.0).color(c.faint));
+            if !agent.activity.is_empty() {
+                ui.add_space(7.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Recent activity").size(12.0).color(c.muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} events", agent.activity.len()))
+                                .size(12.0)
+                                .color(c.faint),
+                        );
+                    });
+                });
+                ui.add_space(3.0);
+                for event in &agent.activity {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.add_sized(
+                            [52.0, 16.0],
+                            Label::new(
+                                RichText::new(
+                                    event
+                                        .time_ms
+                                        .map(ledger_clock_hms)
+                                        .unwrap_or_else(|| "—".to_string()),
+                                )
+                                .size(12.0)
+                                .monospace()
+                                .color(c.faint),
+                            ),
+                        );
+                        ui.add(
+                            Label::new(
+                                RichText::new(format!("{}  {}", event.kind, event.text))
+                                    .size(12.0)
+                                    .color(c.ink2),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+            }
+            if !agent.prompt.is_empty() {
+                ui.add_space(7.0);
+                egui::CollapsingHeader::new(RichText::new("Task prompt").size(12.0).color(c.muted))
+                    .id_salt(("vn-code-ledger-prompt", agent.id.as_str()))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&agent.prompt).size(12.0).color(c.muted));
+                    });
+            }
+        });
+}
+
+fn ledger_agents_pane(
+    parent: &mut Ui,
+    rect: egui::Rect,
+    state: &mut CommsUiState,
+    agents: &[LedgerAgentInfo],
+    session_title: &str,
+    live: bool,
+    c: &LedgerColors,
+) {
+    let painter = parent.painter().clone();
+    painter.rect(
+        rect,
+        egui::CornerRadius::same(14),
+        c.panel,
+        Stroke::new(1.0, c.line2),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(1.0);
+    let clip = inner.intersect(parent.clip_rect());
+    let mut ui = parent.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    ui.set_clip_rect(clip);
+    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    let running = agents.iter().filter(|agent| agent.running).count();
+    let finished = agents
+        .iter()
+        .filter(|agent| !agent.running && !agent.external)
+        .count();
+    let external = agents.iter().filter(|agent| agent.external).count();
+    let subtitle = if agents.is_empty() {
+        "Subagents created in this session".to_string()
+    } else {
+        let mut parts = Vec::new();
+        if running > 0 {
+            parts.push(format!("{running} working"));
+        }
+        if finished > 0 {
+            parts.push(format!("{finished} finished"));
+        }
+        if external > 0 {
+            parts.push(format!("{external} external"));
+        }
+        parts.join(" · ")
+    };
+    let header = egui::Frame::new()
+        .inner_margin(Margin {
+            left: 14,
+            right: 12,
+            top: 11,
+            bottom: 9,
+        })
+        .show(&mut ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        ui.label(ledger_bold("Agents", 14.0, c.ink));
+                        egui::Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(190, 169, 255, 22))
+                            .stroke(Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(190, 169, 255, 64),
+                            ))
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(6, 1))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(agents.len().to_string())
+                                        .size(12.0)
+                                        .color(Color32::from_rgb(0xd5, 0xc6, 0xff)),
+                                );
+                            });
+                    });
+                    ui.add_space(3.0);
+                    ui.label(RichText::new(&subtitle).size(12.0).color(c.muted));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                    let expanded = state.panel_mode == LedgerPanelMode::Agents;
+                    if ledger_panel_toggle(
+                        ui,
+                        expanded,
+                        expanded,
+                        if expanded {
+                            "Restore split view"
+                        } else {
+                            "Expand agents to full width"
+                        },
+                        c,
+                    )
+                    .clicked()
+                    {
+                        state.panel_mode = if expanded {
+                            LedgerPanelMode::Split
+                        } else {
+                            LedgerPanelMode::Agents
+                        };
+                    }
+                });
+            });
+            if !agents.is_empty() {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if ledger_text_button(
+                        ui,
+                        &format!("All {}", agents.len()),
+                        state.agent_filter == LedgerAgentFilter::All,
+                        c,
+                    )
+                    .clicked()
+                    {
+                        state.agent_filter = LedgerAgentFilter::All;
+                    }
+                    if ledger_text_button(
+                        ui,
+                        &format!("Active {running}"),
+                        state.agent_filter == LedgerAgentFilter::Active,
+                        c,
+                    )
+                    .clicked()
+                    {
+                        state.agent_filter = LedgerAgentFilter::Active;
+                    }
+                    let any_open = agents
+                        .iter()
+                        .any(|agent| state.expanded_agents.contains(&agent.id));
+                    if any_open {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ledger_text_button(ui, "Collapse all", false, c).clicked() {
+                                state.expanded_agents.clear();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    painter.line_segment(
+        [
+            egui::pos2(inner.min.x, header.response.rect.max.y + 0.5),
+            egui::pos2(inner.max.x, header.response.rect.max.y + 0.5),
+        ],
+        Stroke::new(1.0, c.line),
+    );
+    let filtered: Vec<&LedgerAgentInfo> = agents
+        .iter()
+        .filter(|agent| state.agent_filter == LedgerAgentFilter::All || agent.running)
+        .collect();
+    ScrollArea::vertical()
+        .id_salt("vn-code-ledger-agents")
+        .auto_shrink([false, false])
+        .show(&mut ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(Margin {
+                    left: 10,
+                    right: 10,
+                    top: 9,
+                    bottom: 16,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let root_state = if live {
+                        "Live"
+                    } else if session_title == "No session yet" {
+                        "Offline"
+                    } else if session_title == "Session log" {
+                        "Log"
+                    } else {
+                        "Done"
+                    };
+                    ledger_agent_root_row(ui, session_title, live, root_state, c);
+                    if agents.is_empty() {
+                        ui.add_space(24.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(ledger_bold("No subagents here yet", 12.5, c.ink2));
+                            ui.add_space(5.0);
+                            ui.label(
+                                RichText::new(
+                                    "When this session delegates work, each child agent appears here with what it did and when.",
+                                )
+                                .size(12.0)
+                                .color(c.muted),
+                            );
+                        });
+                        return;
+                    }
+                    if filtered.is_empty() {
+                        ui.add_space(24.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(ledger_bold("No active subagents", 12.5, c.ink2));
+                            ui.add_space(5.0);
+                            ui.label(
+                                RichText::new("All agents finished. Switch back to All to read their outcomes.")
+                                    .size(12.0)
+                                    .color(c.muted),
+                            );
+                        });
+                        return;
+                    }
+                    let mut index = 0;
+                    while index < filtered.len() {
+                        let stamp = ledger_clock_hhmm(filtered[index].created_at);
+                        let mut end = index + 1;
+                        while end < filtered.len()
+                            && ledger_clock_hhmm(filtered[end].created_at) == stamp
+                        {
+                            end += 1;
+                        }
+                        let wave = &filtered[index..end];
+                        let working = wave.iter().filter(|agent| agent.running).count();
+                        let done = wave.len().saturating_sub(working);
+                        ui.add_space(7.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("Started {stamp}"))
+                                    .size(12.0)
+                                    .family(vn_ui::fonts::semibold())
+                                    .color(c.muted),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let meta = match (working, done) {
+                                    (0, done) => format!("{done} finished"),
+                                    (working, 0) => format!("{working} working"),
+                                    (working, done) => format!("{working} working · {done} finished"),
+                                };
+                                ui.label(RichText::new(meta).size(12.0).color(c.faint));
+                            });
+                        });
+                        for agent in wave {
+                            ledger_agent_block(ui, agent, state, c);
+                        }
+                        index = end;
+                    }
+                    let expanded = agents.iter().any(|agent| state.expanded_agents.contains(&agent.id));
+                    if !expanded {
+                        ui.add_space(12.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(RichText::new("Select an agent to see its outcome, timeline and task prompt.").size(12.0).color(c.faint));
+                        });
+                    }
+                });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3915,12 +6885,14 @@ mod tests {
             events,
             ..Default::default()
         };
+        let agent_live = BTreeMap::new();
         let mut output = ctx.run_ui(input, |ui| {
             look::apply_controls(ui.ctx());
             let mut page = PageState {
                 web,
                 comms,
                 live_comms: live,
+                agent_live: &agent_live,
                 access,
                 comms_follow: follow,
                 comms_ui: ui_state,

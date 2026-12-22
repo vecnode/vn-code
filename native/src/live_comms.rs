@@ -9,6 +9,7 @@
 //! newer conversation when the person starts one in the web profile. It never
 //! logs or writes the token.
 
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SendError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -21,11 +22,22 @@ use tokio::time::MissedTickBehavior;
 
 /// How often the follower checks whether a newer conversation is active.
 const SESSION_POLL_INTERVAL: Duration = Duration::from_millis(750);
+/// Keep child-session follows bounded; the roster still lists every child.
+const MAX_CHILD_FOLLOWS: usize = 12;
+/// Snapshot window per followed session.
+const FOLLOW_MAX_MESSAGES: u32 = 500;
 
 /// A command from the window to the live Comms worker.
 pub(crate) enum Command {
     /// Attach to this loopback web harness with its in-memory launch token.
     Configure { base_url: String, token: String },
+    /// Pin one exact session and stop auto-following the newest one.
+    SelectSession { session_id: String },
+    /// Turn automatic switching to the newest active session on or off.
+    SetFollowNewest {
+        enabled: bool,
+        workspace: Option<String>,
+    },
     /// Stop following and wait for a new configure.
     Disconnect,
     /// Stop the worker thread.
@@ -41,6 +53,8 @@ pub(crate) enum Event {
     },
     /// One raw `session/follow` frame (snapshot, durable event, or assistant stream).
     Frame { frame: Value },
+    /// A follow frame for one direct child agent session.
+    AgentFrame { session_id: String, frame: Value },
     /// The sessions this attached app can currently see (`session/list`).
     Access { sessions: Vec<SessionSummary> },
     /// The client is attached, but this checkout has no conversation yet.
@@ -90,6 +104,7 @@ impl Drop for AttachWorker {
 
 /// Every attach event wakes the egui frame immediately so streamed deltas do
 /// not wait for the app's periodic fallback poll.
+#[derive(Clone)]
 struct EventSink {
     events: Sender<Event>,
     ctx: Context,
@@ -123,7 +138,10 @@ fn run_worker(commands: UnboundedReceiver<Command>, events: Sender<Event>, ctx: 
 
 async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
     let cwd = crate::web_worker::repository_root().map(|root| root.to_string_lossy().into_owned());
+    let mut follow_cwd = cwd.clone();
     let mut config: Option<(String, String)> = None;
+    let mut follow_newest = true;
+    let mut manual_target: Option<String> = None;
 
     loop {
         if config.is_none() {
@@ -133,6 +151,19 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                 }
                 Some(Command::Disconnect) => {
                     let _ = events.send(Event::Disconnected);
+                }
+                Some(Command::SelectSession { session_id }) => {
+                    follow_newest = false;
+                    manual_target = Some(session_id);
+                }
+                Some(Command::SetFollowNewest { enabled, workspace }) => {
+                    if let Some(workspace) = workspace {
+                        follow_cwd = Some(workspace);
+                    }
+                    follow_newest = enabled;
+                    if enabled {
+                        manual_target = None;
+                    }
                 }
                 Some(Command::Shutdown) | None => return,
             }
@@ -147,7 +178,7 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
         )
         .await
         {
-            Ok(client) => client,
+            Ok(client) => Arc::new(client),
             Err(error) => {
                 let _ = events.send(Event::Error {
                     message: format!("web attach: {error}"),
@@ -157,9 +188,8 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
             }
         };
 
-        // The highest update time seen across the sessions in scope. A newer
-        // value while a follow is open means a different conversation became
-        // active; our own followed session moving forward only raises this bar.
+        // The highest update time seen across the sessions in scope. It only
+        // moves the follow when the person has auto-follow switched on.
         let mut watermark = 0u64;
         let mut desired: Option<String> = None;
         let mut waiting = false;
@@ -178,16 +208,28 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
             let _ = events.send(Event::Access {
                 sessions: sessions.clone(),
             });
-            watermark = watermark.max(scope_activity(&sessions, cwd.as_deref()));
+            watermark = watermark.max(scope_activity(&sessions, follow_cwd.as_deref()));
 
             if let Some(id) = desired.as_deref()
                 && !sessions.iter().any(|session| session.session_id == id)
             {
                 desired = None;
             }
-            let target = desired
-                .take()
-                .or_else(|| choose_session(&sessions, cwd.as_deref()));
+            if !follow_newest
+                && let Some(id) = manual_target.as_deref()
+                && !sessions.iter().any(|session| session.session_id == id)
+            {
+                manual_target = None;
+            }
+            let target = desired.take().or_else(|| {
+                if follow_newest {
+                    choose_session(&sessions, follow_cwd.as_deref())
+                } else {
+                    manual_target
+                        .clone()
+                        .or_else(|| choose_session(&sessions, follow_cwd.as_deref()))
+                }
+            });
             let Some(session_id) = target else {
                 if !waiting {
                     let _ = events.send(Event::Waiting);
@@ -207,22 +249,40 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                             let _ = events.send(Event::Disconnected);
                             break 'connected;
                         }
+                        Some(Command::SelectSession { session_id }) => {
+                            follow_newest = false;
+                            manual_target = Some(session_id.clone());
+                            desired = Some(session_id);
+                        }
+                        Some(Command::SetFollowNewest { enabled, workspace }) => {
+                            if let Some(workspace) = workspace {
+                                follow_cwd = Some(workspace);
+                            }
+                            follow_newest = enabled;
+                            if enabled {
+                                manual_target = None;
+                            }
+                        }
                         Some(Command::Shutdown) | None => return,
                     },
                     _ = delay.tick() => continue 'connected,
                 }
+                continue 'connected;
             };
             waiting = false;
+            if !follow_newest {
+                manual_target = Some(session_id.clone());
+            }
 
-            let mut follow = match client
+            let follow_result = client
                 .follow_session(
                     &session_id,
                     FollowOptions::default()
                         .with_assistant_stream(true)
-                        .with_max_messages(500),
+                        .with_max_messages(FOLLOW_MAX_MESSAGES),
                 )
-                .await
-            {
+                .await;
+            let mut follow = match follow_result {
                 Ok(follow) => follow,
                 Err(error) => {
                     let _ = events.send(Event::Error {
@@ -240,6 +300,8 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                 session_id: session_id.clone(),
                 workspace,
             });
+            let mut child_tasks: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
+            sync_children(&mut child_tasks, &sessions, &session_id, &client, &events);
 
             let mut ticker = tokio::time::interval(SESSION_POLL_INTERVAL);
             ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -260,8 +322,27 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                             leave_client = true;
                             break;
                         }
+                        Some(Command::SelectSession { session_id: next }) => {
+                            follow_newest = false;
+                            manual_target = Some(next.clone());
+                            desired = Some(next);
+                            break;
+                        }
+                        Some(Command::SetFollowNewest { enabled, workspace }) => {
+                            if let Some(workspace) = workspace {
+                                follow_cwd = Some(workspace);
+                            }
+                            follow_newest = enabled;
+                            if enabled {
+                                manual_target = None;
+                                desired = None;
+                                break;
+                            }
+                            manual_target = Some(session_id.clone());
+                        }
                         Some(Command::Shutdown) | None => {
                             let _ = follow.cancel().await;
+                            stop_children(&mut child_tasks);
                             return;
                         }
                     },
@@ -269,6 +350,7 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                         Ok(Some(frame)) => {
                             if events.send(Event::Frame { frame }).is_err() {
                                 let _ = follow.cancel().await;
+                                stop_children(&mut child_tasks);
                                 return;
                             }
                         }
@@ -295,13 +377,15 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                                 });
                                 let previous = watermark;
                                 watermark = watermark
-                                    .max(scope_activity(&sessions, cwd.as_deref()));
-                                if let Some(next) =
-                                    switch_target(&sessions, cwd.as_deref(), &session_id, previous)
+                                    .max(scope_activity(&sessions, follow_cwd.as_deref()));
+                                if follow_newest
+                                    && let Some(next) =
+                                        switch_target(&sessions, follow_cwd.as_deref(), &session_id, previous)
                                 {
                                     desired = Some(next);
                                     break;
                                 }
+                                sync_children(&mut child_tasks, &sessions, &session_id, &client, &events);
                             }
                             Err(_) => {
                                 // A failed list poll must not kill a healthy follow.
@@ -312,6 +396,7 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
                 }
             }
             let _ = follow.cancel().await;
+            stop_children(&mut child_tasks);
             if leave_client {
                 break 'connected;
             }
@@ -319,25 +404,90 @@ async fn run(mut commands: UnboundedReceiver<Command>, events: EventSink) {
     }
 }
 
-/// Pick the conversation pool for this checkout. Prefer this checkout's own
-/// sessions, exclude blank chats when a used conversation exists, and prefer
-/// root conversations over subagents so the follower stays on the chat the
-/// person actually sees in the web profile.
+/// Stop every child-session following task; dropping it cancels its SDK stream.
+fn stop_children(tasks: &mut Vec<(String, tokio::task::JoinHandle<()>)>) {
+    for (_, handle) in tasks.drain(..) {
+        handle.abort();
+    }
+}
+
+/// Keep one bounded follow open for each direct child agent session.
+fn sync_children(
+    tasks: &mut Vec<(String, tokio::task::JoinHandle<()>)>,
+    sessions: &[SessionSummary],
+    parent_id: &str,
+    client: &Arc<AttachClient>,
+    events: &EventSink,
+) {
+    tasks.retain(|(_, handle)| !handle.is_finished());
+    let desired: Vec<String> = sessions
+        .iter()
+        .filter(|session| {
+            session.origin.as_deref() == Some("subagent")
+                && session.parent_session_id.as_deref() == Some(parent_id)
+        })
+        .take(MAX_CHILD_FOLLOWS)
+        .map(|session| session.session_id.clone())
+        .collect();
+    tasks.retain(|(id, handle)| {
+        if desired.contains(id) {
+            true
+        } else {
+            handle.abort();
+            false
+        }
+    });
+    for child_id in desired {
+        if tasks.iter().any(|(id, _)| id == &child_id) {
+            continue;
+        }
+        let client = Arc::clone(client);
+        let events = events.clone();
+        let session_id = child_id.clone();
+        let parent_session_id = parent_id.to_string();
+        let handle = tokio::spawn(async move {
+            let Ok(mut follow) = client
+                .follow_session(
+                    &session_id,
+                    FollowOptions::default()
+                        .with_assistant_stream(true)
+                        .with_max_messages(FOLLOW_MAX_MESSAGES)
+                        .with_subagent_parent(parent_session_id),
+                )
+                .await
+            else {
+                return;
+            };
+            while let Ok(Some(frame)) = follow.next().await {
+                if events
+                    .send(Event::AgentFrame {
+                        session_id: session_id.clone(),
+                        frame,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        tasks.push((child_id, handle));
+    }
+}
+
+/// Pick the conversation pool for one workspace. An explicit workspace never
+/// widens to another checkout when it happens to have no sessions; the picker
+/// is how a person changes scope. Blank chats are excluded when a used
+/// conversation exists, and roots win over subagents.
 fn scoped_sessions<'a>(
     sessions: &'a [SessionSummary],
     cwd: Option<&str>,
 ) -> Vec<&'a SessionSummary> {
-    let matching: Vec<&SessionSummary> = match cwd {
+    let base: Vec<&SessionSummary> = match cwd {
         Some(cwd) => sessions
             .iter()
             .filter(|session| session.cwd.as_deref() == Some(cwd))
             .collect(),
-        None => Vec::new(),
-    };
-    let base: Vec<&SessionSummary> = if matching.is_empty() {
-        sessions.iter().collect()
-    } else {
-        matching
+        None => sessions.iter().collect(),
     };
     let used: Vec<&SessionSummary> = base
         .iter()
@@ -423,12 +573,9 @@ mod tests {
     }
 
     #[test]
-    fn another_checkout_is_used_only_when_this_one_has_no_session() {
+    fn an_explicit_workspace_never_widens_to_another_checkout() {
         let sessions = vec![session("other", Some("C:\\work\\other"), false, 5)];
-        assert_eq!(
-            choose_session(&sessions, Some("C:\\work\\vn-code")).as_deref(),
-            Some("other")
-        );
+        assert_eq!(choose_session(&sessions, Some("C:\\work\\vn-code")), None);
     }
 
     #[test]
