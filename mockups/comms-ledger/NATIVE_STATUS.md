@@ -9,6 +9,10 @@ proves and what is still open.
 - Comms takes over the window in a focus mode with the mockup's 50-point top
   bar, 220-point rail and local ledger colour tokens. Runtime and Access keep
   the shared vn-code shell.
+- Ledger typography now uses the mockup's system fonts and computed sizes
+  rather than Inter/JetBrains: Segoe UI Variable (with its variable weight and
+  optical-size axes instantiated per CSS text run) and Cascadia Mono. See
+  `TYPOGRAPHY.md` and `typography-computed.json`.
 - Workspace/session source picker with search, workspace preview, pinning a
   session, and disabling auto-follow. Follow newest is scoped to the workspace
   of the current/picked session; the worker no longer widens an explicit
@@ -45,8 +49,9 @@ proves and what is still open.
   do not exist.
 - Responsive layout and pixel geometry have been checked in the live window at
   one 1400x900-logical/1.5-DPI size, not the full 1582x1044, 1280x820 and
-  1120x760 matrix. The transcript still uses the existing row skin, so parity
-  is structural rather than exact typography.
+  1120x760 matrix. The transcript still uses the existing row structure, and
+  non-paragraph Markdown blocks (lists, fenced code, tables) still come from
+  vn-ui's Markdown renderer at vn-ui theme sizes.
 - `NATIVE_STATUS.md`, the two native captures and this branch's new code have
   not replaced the old `comms_page`/`CommsFollow` code; it is retained under
   dead-code allowances while the old-page tests still exercise it.
@@ -60,5 +65,5 @@ and its `ledger-review` child with the expanded outcome, counts, start/end
 times and recent activity.
 
 Native gates run on the final tree: `cargo fmt --check`, `cargo clippy
---all-targets -- -D warnings`, `cargo test` (36 passed), `cargo build`, and the
+--all-targets -- -D warnings`, `cargo test` (37 passed), `cargo build`, and the
 repository's `check-no-secrets.mjs`.

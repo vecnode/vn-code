@@ -45,8 +45,7 @@ const LOG_LIMIT: usize = 2_000;
 /// this many points instead of growing the whole transcript.
 const COMMS_ARGUMENTS_MAX_HEIGHT: f32 = 1_200.0;
 const COMMS_RESULT_MAX_HEIGHT: f32 = 440.0;
-/// The origin line is reference metadata, not transcript content: keep it small
-/// and only show it inside the owning row's disclosure or on hover.
+#[allow(dead_code)]
 const COMMS_ORIGIN_FONT_SIZE: f32 = 8.0;
 /// The Turn shelf is a bounded strip between the filters and the transcript.
 /// The newest row stays pinned to its bottom edge; older rows scroll above it.
@@ -560,6 +559,7 @@ pub(crate) struct App {
     markdown_cache: MarkdownCache,
     previews: PreviewCache,
     preview_worker: PreviewWorker,
+    typography_installed: bool,
     access: AccessState,
     access_active: bool,
     last_comms_refresh: Option<Instant>,
@@ -604,6 +604,7 @@ impl App {
             markdown_cache: MarkdownCache::default(),
             previews: PreviewCache::default(),
             preview_worker,
+            typography_installed: false,
             access: AccessState::default(),
             access_active: false,
             last_comms_refresh: None,
@@ -997,6 +998,13 @@ impl App {
     }
 
     fn frame(&mut self, ui: &mut Ui) {
+        if !self.typography_installed {
+            // Reading the current FontDefinitions needs a live egui pass, so
+            // this happens here rather than before the window's first frame.
+            crate::typography::install(ui.ctx());
+            self.typography_installed = true;
+            ui.ctx().request_repaint();
+        }
         self.drain_events();
         self.previews.drain(&self.preview_worker, ui.ctx());
         // The shared theme leaves egui's grey optional-fill on plain buttons;
@@ -1809,14 +1817,14 @@ impl PageState<'_> {
             egui::pos2(top.min.x + 58.0, top.min.y + 17.0),
             egui::Align2::LEFT_CENTER,
             "vn-code",
-            egui::FontId::new(13.0, vn_ui::fonts::semibold()),
+            crate::typography::sans(13.0, 650),
             c.ink,
         );
         p.text(
             egui::pos2(top.min.x + 58.0, top.min.y + 33.0),
             egui::Align2::LEFT_CENTER,
             "A native control room for a local DeepSeek Harness runtime.",
-            egui::FontId::proportional(12.0),
+            crate::typography::sans(12.0, 400),
             c.muted,
         );
 
@@ -1827,7 +1835,7 @@ impl PageState<'_> {
             "web harness · stopped"
         };
         let status_colour = if running { c.live } else { c.muted };
-        let status_font = egui::FontId::proportional(12.0);
+        let status_font = crate::typography::sans(12.0, 400);
         let status_width = p
             .layout_no_wrap(status_text.to_string(), status_font.clone(), status_colour)
             .size()
@@ -1836,7 +1844,7 @@ impl PageState<'_> {
         let attach_width = p
             .layout_no_wrap(
                 attach.to_string(),
-                egui::FontId::proportional(12.0),
+                crate::typography::sans(12.0, 400),
                 c.muted,
             )
             .size()
@@ -1846,7 +1854,7 @@ impl PageState<'_> {
             egui::pos2(attach_x, top.center().y),
             egui::Align2::RIGHT_CENTER,
             attach,
-            egui::FontId::proportional(12.0),
+            crate::typography::sans(12.0, 400),
             c.muted,
         );
         let divider_x = attach_x - attach_width - 17.0;
@@ -1926,7 +1934,7 @@ impl PageState<'_> {
                 egui::pos2(rect.min.x + 40.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 pane.label(),
-                egui::FontId::proportional(12.5),
+                crate::typography::sans(12.5, 550),
                 if selected { c.ink } else { c.muted },
             );
             if response.clicked() && !selected {
@@ -1956,14 +1964,14 @@ impl PageState<'_> {
             egui::pos2(rail.min.x + 37.0, foot_y + 23.0),
             egui::Align2::LEFT_CENTER,
             "Data stays on this computer",
-            egui::FontId::proportional(12.0),
+            crate::typography::sans(12.0, 400),
             c.ink2,
         );
         p.text(
             egui::pos2(rail.min.x + 18.0, foot_y + 47.0),
             egui::Align2::LEFT_CENTER,
             format!("v{} · local only, no telemetry", env!("CARGO_PKG_VERSION")),
-            egui::FontId::proportional(12.0),
+            crate::typography::sans(12.0, 400),
             c.faint,
         );
         actions
@@ -2044,20 +2052,22 @@ impl PageState<'_> {
         let mut refresh_clicked = false;
         let mut copy_clicked = false;
         ui.allocate_ui_with_layout(
-            egui::vec2(width, 48.0),
+            egui::vec2(width, 52.0),
             egui::Layout::left_to_right(egui::Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(ledger_bold("Comms", 28.0, c.ink));
+                    ui.label(ledger_bold("Comms", 28.0, 620, c.ink).line_height(Some(30.24)));
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(
+                        ledger_text(
                             "Read the current conversation, the agents behind it, and the work they left behind.",
+                            12.5,
+                            400,
+                            c.muted,
                         )
-                        .size(12.5)
-                        .color(c.muted),
+                        .line_height(Some(17.5)),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
@@ -2069,8 +2079,7 @@ impl PageState<'_> {
                         refresh_clicked = true;
                     }
                     let agents_active = self.comms_ui.panel_mode != LedgerPanelMode::Transcript;
-                    let label = format!("Agents  {agents_count}");
-                    if ledger_action_button(ui, Some(Icon::Network), &label, agents_active, c).clicked() {
+                    if ledger_agents_action_button(ui, agents_count, agents_active, c).clicked() {
                         agents_clicked = true;
                     }
                 });
@@ -2126,25 +2135,32 @@ impl PageState<'_> {
                 let session_w = (rest - workspace_w).max(150.0);
                 ui.horizontal(|ui| {
                     let workspace_block = ui.allocate_ui_with_layout(
-                        egui::vec2(workspace_w, 46.0),
+                        egui::vec2(workspace_w, 50.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.label(RichText::new("Workspace").size(12.0).color(c.muted));
+                            ui.label(ledger_text("Workspace", 12.0, 600, c.muted));
                             let name = ui.add(
-                                Label::new(ledger_bold(&current_workspace_name, 13.0, c.ink))
-                                    .truncate()
-                                    .sense(Sense::click()),
+                                Label::new(
+                                    ledger_bold(&current_workspace_name, 13.0, 620, c.ink)
+                                        .line_height(Some(16.25)),
+                                )
+                                .truncate()
+                                .sense(Sense::click()),
                             );
                             let path = ui.add(
                                 Label::new(
-                                    RichText::new(if current_workspace_path.is_empty() {
-                                        "—"
-                                    } else {
-                                        current_workspace_path.as_str()
-                                    })
-                                    .size(12.0)
-                                    .color(c.faint),
+                                    ledger_text(
+                                        if current_workspace_path.is_empty() {
+                                            "—"
+                                        } else {
+                                            current_workspace_path.as_str()
+                                        },
+                                        12.0,
+                                        400,
+                                        c.faint,
+                                    )
+                                    .line_height(Some(16.2)),
                                 )
                                 .truncate()
                                 .sense(Sense::click()),
@@ -2158,11 +2174,11 @@ impl PageState<'_> {
                         ui.allocate_exact_size(egui::vec2(1.0, 38.0), Sense::hover());
                     ui.painter().rect_filled(divider, 0.0, c.line2);
                     let session_block = ui.allocate_ui_with_layout(
-                        egui::vec2(session_w, 46.0),
+                        egui::vec2(session_w, 53.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.label(RichText::new("Session").size(12.0).color(c.muted));
+                            ui.label(ledger_text("Session", 12.0, 600, c.muted));
                             let mut clicked = false;
                             ui.allocate_ui_with_layout(
                                 egui::vec2(session_w, 19.0),
@@ -2171,9 +2187,12 @@ impl PageState<'_> {
                                     ui.spacing_mut().item_spacing.x = 8.0;
                                     clicked |= ui
                                         .add(
-                                            Label::new(ledger_bold(&current_title, 13.0, c.ink))
-                                                .truncate()
-                                                .sense(Sense::click()),
+                                            Label::new(
+                                                ledger_bold(&current_title, 13.0, 620, c.ink)
+                                                    .line_height(Some(16.25)),
+                                            )
+                                            .truncate()
+                                            .sense(Sense::click()),
                                         )
                                         .clicked();
                                     egui::Frame::new()
@@ -2194,9 +2213,13 @@ impl PageState<'_> {
                                         .inner_margin(Margin::symmetric(6, 1))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new(current_state)
-                                                    .size(12.0)
-                                                    .color(current_state_colour),
+                                                ledger_text(
+                                                    current_state,
+                                                    12.0,
+                                                    600,
+                                                    current_state_colour,
+                                                )
+                                                .line_height(Some(16.8)),
                                             );
                                         });
                                 },
@@ -2209,10 +2232,8 @@ impl PageState<'_> {
                             clicked |= ui
                                 .add(
                                     Label::new(
-                                        RichText::new(id_label)
-                                            .size(12.0)
-                                            .monospace()
-                                            .color(c.faint),
+                                        ledger_mono_text(&id_label, 12.0, 400, c.faint)
+                                            .line_height(Some(16.2)),
                                     )
                                     .truncate()
                                     .sense(Sense::click()),
@@ -2256,11 +2277,12 @@ impl PageState<'_> {
 
         if let Some(error) = &self.live_comms.error {
             ui.add_space(8.0);
-            ui.label(
-                RichText::new(format!("Live attach: {error}"))
-                    .size(12.0)
-                    .color(c.warn),
-            );
+            ui.label(ledger_text(
+                &format!("Live attach: {error}"),
+                12.0,
+                400,
+                c.warn,
+            ));
         }
         ui.add_space(13.0);
         let stage = ui.available_rect_before_wrap();
@@ -2418,15 +2440,18 @@ impl PageState<'_> {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(ledger_bold("Observe a session", 18.0, c.ink));
-                                ui.add_space(3.0);
                                 ui.label(
-                                    RichText::new(
-                                        "Pick a workspace for scope, then a session for the exact conversation.",
-                                    )
-                                    .size(12.5)
-                                    .color(c.muted),
+                                    ledger_bold("Observe a session", 18.0, 640, c.ink)
+                                        .line_height(Some(21.6)),
                                 );
+                                ui.add_space(3.0);
+                                ui.label(ledger_text(
+                                    "Pick a workspace for scope, then a session for the exact conversation.",
+                                    12.5,
+                                    400,
+                                    c.muted,
+                                )
+                                .line_height(Some(18.75)));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                 if ledger_icon_only_button(ui, Icon::Close, "Close source picker", c)
@@ -2461,6 +2486,7 @@ impl PageState<'_> {
                                     ui.add(
                                         TextEdit::singleline(&mut self.comms_ui.source_search)
                                             .frame(egui::Frame::NONE)
+                                            .font(crate::typography::sans(13.0, 400))
                                             .hint_text("Search workspaces and sessions")
                                             .desired_width(f32::INFINITY),
                                     );
@@ -2484,20 +2510,17 @@ impl PageState<'_> {
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new("Workspaces")
-                                                    .size(12.0)
-                                                    .color(c.muted),
-                                            );
+                                            ui.label(ledger_text("Workspaces", 12.0, 600, c.muted));
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
                                                     ui.label(
-                                                        RichText::new(
-                                                            visible_workspaces.len().to_string(),
-                                                        )
-                                                        .size(12.0)
-                                                        .color(c.faint),
+                                                        ledger_text(
+                                                            &visible_workspaces.len().to_string(),
+                                                            12.0,
+                                                            500,
+                                                            c.faint,
+                                                        ),
                                                     );
                                                 },
                                             );
@@ -2512,11 +2535,12 @@ impl PageState<'_> {
                                                 if visible_workspaces.is_empty() {
                                                     ui.add_space(30.0);
                                                     ui.label(
-                                                        RichText::new(
+                                                        ledger_text(
                                                             "No workspaces match that search.",
-                                                        )
-                                                        .size(12.0)
-                                                        .color(c.muted),
+                                                            12.0,
+                                                            400,
+                                                            c.muted,
+                                                        ),
                                                     );
                                                 }
                                                 for workspace in &visible_workspaces {
@@ -2545,25 +2569,27 @@ impl PageState<'_> {
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(format!(
+                                            ui.label(ledger_text(
+                                                &format!(
                                                     "Sessions in {}",
                                                     preview_ws
                                                         .map(|workspace| workspace.name.as_str())
                                                         .unwrap_or("—")
-                                                ))
-                                                .size(12.0)
-                                                .color(c.muted),
-                                            );
+                                                ),
+                                                12.0,
+                                                600,
+                                                c.muted,
+                                            ));
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
                                                     ui.label(
-                                                        RichText::new(
-                                                            visible_sessions.len().to_string(),
-                                                        )
-                                                        .size(12.0)
-                                                        .color(c.faint),
+                                                        ledger_text(
+                                                            &visible_sessions.len().to_string(),
+                                                            12.0,
+                                                            500,
+                                                            c.faint,
+                                                        ),
                                                     );
                                                 },
                                             );
@@ -2578,11 +2604,12 @@ impl PageState<'_> {
                                                 if visible_sessions.is_empty() {
                                                     ui.add_space(30.0);
                                                     ui.label(
-                                                        RichText::new(
+                                                        ledger_text(
                                                             "Nothing in this workspace matches that search.",
-                                                        )
-                                                        .size(12.0)
-                                                        .color(c.muted),
+                                                            12.0,
+                                                            400,
+                                                            c.muted,
+                                                        ),
                                                     );
                                                 }
                                                 for session in &visible_sessions {
@@ -2610,11 +2637,13 @@ impl PageState<'_> {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                        RichText::new(
-                                            "Selecting a session pins this view to that conversation",
-                                        )
-                                        .size(12.0)
-                                        .color(c.faint),
+                                    ledger_text(
+                                        "Selecting a session pins this view to that conversation",
+                                        12.0,
+                                        400,
+                                        c.faint,
+                                    )
+                                    .line_height(Some(20.4)),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -2624,18 +2653,20 @@ impl PageState<'_> {
                                                 && self.live_comms.workspace.as_deref()
                                                     == Some(workspace.path.as_str())
                                             {
-                                                ui.label(
-                                                    RichText::new(format!(
+                                                ui.label(ledger_text(
+                                                    &format!(
                                                         "● Following newest in {}",
                                                         workspace.name
-                                                    ))
-                                                    .size(12.0)
-                                                    .color(c.muted),
-                                                );
-                                            } else if ledger_text_button(
+                                                    ),
+                                                    12.0,
+                                                    400,
+                                                    c.muted,
+                                                ));
+                                            } else if ledger_text_button_weight(
                                                 ui,
                                                 &format!("Follow newest in {}", workspace.name),
                                                 false,
+                                                600,
                                                 c,
                                             )
                                             .clicked()
@@ -3497,6 +3528,91 @@ fn show_comms_entry(
     }
 }
 
+/// The mockup's prose typography for the common Markdown blocks in a reply.
+/// Paragraphs are 13 px Segoe with 12 px Cascadia inline code; the remaining
+/// block kinds fall back to vn-ui's Markdown renderer until they get the same
+/// treatment.
+fn ledger_markdown_document(ui: &mut Ui, blocks: &[markdown::Block], palette: &Palette) {
+    for (index, block) in blocks.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(8.0);
+        }
+        match block {
+            markdown::Block::Paragraph(spans) => {
+                ledger_markdown_paragraph(ui, spans, 13.0, palette.text_2, palette);
+            }
+            markdown::Block::Heading { level, spans } => {
+                let size = match level {
+                    1 => 20.0,
+                    2 => 17.0,
+                    3 => 15.0,
+                    4 => 14.0,
+                    _ => 13.0,
+                };
+                ledger_markdown_paragraph(ui, spans, size, palette.text, palette);
+            }
+            other => markdown::document(ui, std::slice::from_ref(other)),
+        }
+    }
+}
+
+fn ledger_markdown_paragraph(
+    ui: &mut Ui,
+    spans: &[markdown::Span],
+    size: f32,
+    color: Color32,
+    palette: &Palette,
+) {
+    if spans.iter().all(|span| span.text.trim().is_empty()) {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ui.available_width().max(80.0);
+    for span in spans {
+        let style = &span.style;
+        let font = if style.code {
+            crate::typography::mono(12.0, 400)
+        } else if style.strong {
+            crate::typography::sans(size, 650)
+        } else {
+            crate::typography::sans(size, 400)
+        };
+        let mut colour = if style.strong {
+            Color32::from_rgb(0xf0, 0xf7, 0xff)
+        } else {
+            color
+        };
+        let mut background = Color32::TRANSPARENT;
+        if style.code {
+            colour = Color32::from_rgb(0xcf, 0xea, 0xff);
+            background = Color32::from_rgba_unmultiplied(98, 198, 245, 18);
+        }
+        let (underline, strikethrough) = if style.link.is_some() {
+            colour = palette.accent;
+            (Stroke::new(1.0, palette.accent), Stroke::NONE)
+        } else if style.strikethrough {
+            (Stroke::NONE, Stroke::new(1.0, palette.text_3))
+        } else {
+            (Stroke::NONE, Stroke::NONE)
+        };
+        job.append(
+            &span.text,
+            0.0,
+            egui::TextFormat {
+                font_id: font,
+                color: colour,
+                background,
+                italics: style.emphasis,
+                underline,
+                strikethrough,
+                line_height: Some(size * 1.62),
+                ..Default::default()
+            },
+        );
+    }
+    ui.add(Label::new(job).wrap().selectable(true));
+}
+
 fn entry_origin_text(entry: &CommsEntry, source: &TranscriptSource) -> String {
     let id = if entry.id().is_empty() {
         "—"
@@ -3509,6 +3625,7 @@ fn entry_origin_text(entry: &CommsEntry, source: &TranscriptSource) -> String {
     )
 }
 
+#[allow(dead_code)]
 fn show_entry_origin(
     ui: &mut Ui,
     entry: &CommsEntry,
@@ -3554,18 +3671,18 @@ fn show_user_row(
         ui.set_width(ui.available_width());
         let sender = ui.label(
             RichText::new(if queued { "You · queued" } else { "You" })
-                .size(9.0)
-                .strong()
+                .font(crate::typography::sans(12.0, 650))
                 .color(palette.accent),
         );
         let _ = sender.on_hover_text(entry_origin_text(entry, source));
         if !text.trim().is_empty() {
             ui.add(
-                Label::new(RichText::new(text).size(10.5).color(if queued {
-                    palette.text_2
-                } else {
-                    palette.text
-                }))
+                Label::new(
+                    RichText::new(text)
+                        .font(crate::typography::sans(12.5, 400))
+                        .color(palette.text_2)
+                        .line_height(Some(19.375)),
+                )
                 .wrap()
                 .selectable(true),
             );
@@ -3610,13 +3727,13 @@ fn show_attachments(
                                 trace_icon(ui, icon, palette.text_3);
                                 ui.label(
                                     RichText::new(comms_preview(name, 44))
-                                        .size(11.0)
+                                        .font(crate::typography::sans(12.0, 400))
                                         .color(palette.text_2),
                                 );
                                 if !detail.is_empty() {
                                     ui.label(
                                         RichText::new(format!("· {detail}"))
-                                            .size(10.5)
+                                            .font(crate::typography::sans(12.0, 400))
                                             .color(palette.text_4),
                                     );
                                 }
@@ -3635,13 +3752,13 @@ fn show_attachments(
                             trace_icon(ui, icon, palette.text_3);
                             ui.label(
                                 RichText::new(comms_preview(name, 44))
-                                    .size(11.0)
+                                    .font(crate::typography::sans(12.0, 400))
                                     .color(palette.text_2),
                             );
                             if !detail.is_empty() {
                                 ui.label(
                                     RichText::new(format!("· {detail}"))
-                                        .size(10.5)
+                                        .font(crate::typography::sans(12.0, 400))
                                         .color(palette.text_4),
                                 );
                             }
@@ -3780,8 +3897,7 @@ fn show_notice_row(
                     .add(
                         Label::new(
                             RichText::new(&notice.title)
-                                .size(11.5)
-                                .strong()
+                                .font(crate::typography::sans(12.5, 620))
                                 .color(color),
                         )
                         .sense(Sense::click()),
@@ -3792,7 +3908,7 @@ fn show_notice_row(
                         .add(
                             Label::new(
                                 RichText::new(format!("· {preview}"))
-                                    .size(11.0)
+                                    .font(crate::typography::sans(12.0, 400))
                                     .color(palette.text_3),
                             )
                             .truncate()
@@ -3816,14 +3932,13 @@ fn show_notice_row(
                             ui.add(
                                 Label::new(
                                     RichText::new(&notice.detail)
-                                        .size(11.5)
-                                        .color(palette.text_2),
+                                        .font(crate::typography::sans(12.5, 400))
+                                        .color(palette.text_2)
+                                        .line_height(Some(18.75)),
                                 )
                                 .wrap()
                                 .selectable(true),
                             );
-                            ui.add_space(8.0);
-                            show_entry_origin(ui, entry, source, palette);
                         });
                 });
             }
@@ -3843,7 +3958,6 @@ fn show_assistant_row(
     ctx: &mut RowContext<'_, '_>,
 ) {
     let palette = ctx.palette;
-    let source = ctx.source;
     let previews = &mut *ctx.previews;
     let preview_worker = ctx.preview_worker;
     let state_key = if entry.id().is_empty() {
@@ -3869,17 +3983,20 @@ fn show_assistant_row(
             .add(
                 Label::new(
                     RichText::new("Assistant")
-                        .size(12.0)
-                        .strong()
-                        .color(palette.ok),
+                        .font(crate::typography::sans(12.5, 620))
+                        .color(palette.text),
                 )
                 .sense(Sense::click()),
             )
             .clicked();
         let status = if streaming {
-            RichText::new("streaming").size(10.5).color(palette.accent)
+            RichText::new("streaming")
+                .font(crate::typography::sans(12.0, 400))
+                .color(palette.accent)
         } else {
-            RichText::new(line_label).size(11.0).color(palette.text_3)
+            RichText::new(line_label)
+                .font(crate::typography::sans(12.0, 400))
+                .color(palette.text_3)
         };
         toggle |= ui.add(Label::new(status).sense(Sense::click())).clicked();
         if !preview.is_empty() {
@@ -3887,7 +4004,7 @@ fn show_assistant_row(
                 .add(
                     Label::new(
                         RichText::new(format!("· {preview}"))
-                            .size(11.0)
+                            .font(crate::typography::sans(12.0, 400))
                             .color(palette.text_3),
                     )
                     .truncate()
@@ -3908,7 +4025,7 @@ fn show_assistant_row(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if !text.trim().is_empty() {
-                    markdown::document(ui, blocks.as_slice());
+                    ledger_markdown_document(ui, blocks.as_slice(), palette);
                 }
                 if !attachments.is_empty() {
                     if !text.trim().is_empty() {
@@ -3916,10 +4033,6 @@ fn show_assistant_row(
                     }
                     show_attachments(ui, attachments, palette, previews, preview_worker);
                 }
-                if !text.trim().is_empty() || !attachments.is_empty() {
-                    ui.add_space(8.0);
-                }
-                show_entry_origin(ui, entry, source, palette);
             });
     });
 }
@@ -3933,7 +4046,6 @@ fn show_thinking_row(
     ctx: &mut RowContext<'_, '_>,
 ) {
     let palette = ctx.palette;
-    let source = ctx.source;
     let state_key = if entry.id().is_empty() {
         format!("row-{index}")
     } else {
@@ -3953,17 +4065,20 @@ fn show_thinking_row(
             .add(
                 Label::new(
                     RichText::new("Think")
-                        .size(9.5)
-                        .strong()
-                        .color(palette.text_2),
+                        .font(crate::typography::sans(12.5, 620))
+                        .color(palette.text),
                 )
                 .sense(Sense::click()),
             )
             .clicked();
         let status = if streaming {
-            RichText::new("streaming").size(10.5).color(palette.accent)
+            RichText::new("streaming")
+                .font(crate::typography::sans(12.0, 400))
+                .color(palette.accent)
         } else {
-            RichText::new(line_label).size(9.0).color(palette.text_3)
+            RichText::new(line_label)
+                .font(crate::typography::sans(12.0, 400))
+                .color(palette.text_3)
         };
         toggle |= ui.add(Label::new(status).sense(Sense::click())).clicked();
         if !preview.is_empty() {
@@ -3971,7 +4086,7 @@ fn show_thinking_row(
                 .add(
                     Label::new(
                         RichText::new(format!("· {preview}"))
-                            .size(9.0)
+                            .font(crate::typography::sans(12.0, 400))
                             .color(palette.text_3),
                     )
                     .truncate()
@@ -3990,9 +4105,16 @@ fn show_thinking_row(
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                markdown::document(ui, blocks.as_slice());
-                ui.add_space(8.0);
-                show_entry_origin(ui, entry, source, palette);
+                ui.add(
+                    Label::new(
+                        RichText::new(text)
+                            .font(crate::typography::sans(12.5, 400))
+                            .color(palette.text_3)
+                            .line_height(Some(19.375)),
+                    )
+                    .wrap()
+                    .selectable(true),
+                );
             });
     });
 }
@@ -4006,7 +4128,6 @@ fn show_tool_row(
     ctx: &mut RowContext<'_, '_>,
 ) {
     let palette = ctx.palette;
-    let source = ctx.source;
     let state_key = if entry.id().is_empty() {
         format!("row-{index}")
     } else {
@@ -4037,9 +4158,8 @@ fn show_tool_row(
             .add(
                 Label::new(
                     RichText::new("Tool call")
-                        .size(12.0)
-                        .strong()
-                        .color(palette.tool),
+                        .font(crate::typography::sans(12.5, 620))
+                        .color(palette.text),
                 )
                 .sense(Sense::click()),
             )
@@ -4054,10 +4174,8 @@ fn show_tool_row(
                 ui.add(
                     Label::new(
                         RichText::new(name)
-                            .size(11.5)
-                            .strong()
-                            .monospace()
-                            .color(palette.tool),
+                            .font(crate::typography::mono(12.0, 600))
+                            .color(Color32::from_rgb(0xd1, 0xc1, 0xff)),
                     )
                     .truncate()
                     .sense(Sense::click()),
@@ -4069,7 +4187,7 @@ fn show_tool_row(
             .add(
                 Label::new(
                     RichText::new(format!("· {status_label}"))
-                        .size(11.0)
+                        .font(crate::typography::sans(12.0, 400))
                         .color(status_color),
                 )
                 .sense(Sense::click()),
@@ -4080,7 +4198,7 @@ fn show_tool_row(
                 .add(
                     Label::new(
                         RichText::new(format!("· {preview}"))
-                            .size(11.0)
+                            .font(crate::typography::sans(12.0, 400))
                             .color(palette.text_3),
                     )
                     .truncate()
@@ -4102,8 +4220,7 @@ fn show_tool_row(
                 ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new("ARGUMENTS")
-                        .size(10.0)
-                        .strong()
+                        .font(crate::typography::sans(12.0, 600))
                         .color(palette.text_4),
                 );
                 ui.add_space(2.0);
@@ -4120,8 +4237,7 @@ fn show_tool_row(
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("RESULT")
-                            .size(10.0)
-                            .strong()
+                            .font(crate::typography::sans(12.0, 600))
                             .color(palette.text_4),
                     );
                     if let Some(result) = &call.result {
@@ -4135,7 +4251,7 @@ fn show_tool_row(
                                 "· {lines} {}",
                                 if lines == 1 { "line" } else { "lines" }
                             ))
-                            .size(11.0)
+                            .font(crate::typography::sans(12.0, 400))
                             .color(palette.text_3),
                         );
                     }
@@ -4145,8 +4261,9 @@ fn show_tool_row(
                     None => {
                         ui.label(
                             RichText::new("Waiting for the tool result…")
-                                .size(11.5)
-                                .color(palette.text_3),
+                                .font(crate::typography::sans(12.5, 400))
+                                .color(palette.text_3)
+                                .line_height(Some(18.75)),
                         );
                     }
                     Some(result) => {
@@ -4165,8 +4282,6 @@ fn show_tool_row(
                         );
                     }
                 }
-                ui.add_space(8.0);
-                show_entry_origin(ui, entry, source, palette);
             });
     });
 }
@@ -4203,9 +4318,9 @@ fn show_comms_code(
                     ui.add(
                         Label::new(
                             RichText::new(text)
-                                .monospace()
-                                .size(11.0)
-                                .color(palette.text_2),
+                                .font(crate::typography::mono(12.0, 400))
+                                .color(palette.text_2)
+                                .line_height(Some(18.6)),
                         )
                         .wrap()
                         .selectable(true),
@@ -4549,11 +4664,22 @@ fn ledger_colors() -> LedgerColors {
     }
 }
 
-fn ledger_bold(text: &str, size: f32, color: Color32) -> RichText {
+fn ledger_text(text: &str, size: f32, weight: u16, color: Color32) -> RichText {
     RichText::new(text.to_owned())
-        .size(size)
-        .family(vn_ui::fonts::semibold())
+        .font(crate::typography::sans(size, weight))
         .color(color)
+        .line_height(Some(size * 1.45))
+}
+
+fn ledger_bold(text: &str, size: f32, weight: u16, color: Color32) -> RichText {
+    ledger_text(text, size, weight, color)
+}
+
+fn ledger_mono_text(text: &str, size: f32, weight: u16, color: Color32) -> RichText {
+    RichText::new(text.to_owned())
+        .font(crate::typography::mono(size, weight))
+        .color(color)
+        .line_height(Some(size * 1.45))
 }
 
 fn now_epoch_ms() -> u64 {
@@ -4618,6 +4744,36 @@ fn ledger_clip(text: &str, max_chars: usize) -> String {
         clipped.push('…');
     }
     clipped
+}
+
+/// Single-line ellipsis measured against the real font, like CSS `text-overflow`.
+fn ledger_fit(painter: &egui::Painter, text: &str, font: &egui::FontId, max_width: f32) -> String {
+    let text = text.trim();
+    if painter
+        .layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+        .size()
+        .x
+        <= max_width
+    {
+        return text.to_string();
+    }
+    let mut fitted = String::new();
+    for ch in text.chars() {
+        let mut candidate = fitted.clone();
+        candidate.push(ch);
+        candidate.push('…');
+        if painter
+            .layout_no_wrap(candidate.clone(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            > max_width
+        {
+            break;
+        }
+        fitted.push(ch);
+    }
+    fitted.push('…');
+    fitted
 }
 
 fn ledger_projection_value<'a>(
@@ -4994,7 +5150,7 @@ fn ledger_action_button(
     active: bool,
     c: &LedgerColors,
 ) -> egui::Response {
-    let font = egui::FontId::proportional(12.5);
+    let font = crate::typography::sans(12.5, 550);
     let text_w = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), c.ink2)
@@ -5043,13 +5199,104 @@ fn ledger_action_button(
     response
 }
 
+/// The Agents header button: 12.5/550 label plus the mockup's 12/600 count
+/// badge. The count is not part of the label's font run.
+fn ledger_agents_action_button(
+    ui: &mut Ui,
+    count: usize,
+    active: bool,
+    c: &LedgerColors,
+) -> egui::Response {
+    let label_font = crate::typography::sans(12.5, 550);
+    let count_font = crate::typography::sans(12.0, 600);
+    let label = "Agents";
+    let count_text = count.to_string();
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), label_font.clone(), c.ink2)
+        .size()
+        .x;
+    let count_w = ui
+        .painter()
+        .layout_no_wrap(count_text.clone(), count_font.clone(), c.muted)
+        .size()
+        .x;
+    let badge_w = (count_w + 10.0).max(18.0);
+    let width = 10.0 + 14.0 + 6.0 + text_w + 6.0 + badge_w + 10.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
+    let fill = if active {
+        c.accent_bg
+    } else if response.hovered() {
+        c.button_hover
+    } else {
+        c.button
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(8),
+        fill,
+        Stroke::new(1.0, if active { c.accent_border } else { c.line2 }),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 10.0, rect.center().y - 7.0),
+        egui::vec2(14.0, 14.0),
+    );
+    vn_ui::icons::draw(
+        ui.painter(),
+        icon_rect,
+        if active { c.accent } else { c.muted },
+        Icon::Network,
+    );
+    let text_x = rect.min.x + 30.0;
+    ui.painter().text(
+        egui::pos2(text_x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        label_font,
+        if active { c.ink } else { c.ink2 },
+    );
+    let badge = egui::Rect::from_min_size(
+        egui::pos2(text_x + text_w + 6.0, rect.center().y - 9.0),
+        egui::vec2(badge_w, 18.0),
+    );
+    ui.painter().rect(
+        badge,
+        egui::CornerRadius::same(5),
+        c.well,
+        Stroke::new(1.0, if active { c.accent_border } else { c.line2 }),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        count_text,
+        count_font,
+        if active { c.accent } else { c.muted },
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
 fn ledger_text_button(
     ui: &mut Ui,
     label: &str,
     selected: bool,
     c: &LedgerColors,
 ) -> egui::Response {
-    let font = egui::FontId::proportional(12.0);
+    ledger_text_button_weight(ui, label, selected, 550, c)
+}
+
+fn ledger_text_button_weight(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    weight: u16,
+    c: &LedgerColors,
+) -> egui::Response {
+    let font = crate::typography::sans(12.0, weight);
     let text_w = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), c.ink2)
@@ -5163,7 +5410,7 @@ fn ledger_follow_switch(ui: &mut Ui, checked: bool, c: &LedgerColors) -> egui::R
         } else {
             "Pinned view"
         },
-        egui::FontId::proportional(12.5),
+        crate::typography::sans(12.5, 600),
         c.ink2,
     );
     if width > 190.0 {
@@ -5175,7 +5422,7 @@ fn ledger_follow_switch(ui: &mut Ui, checked: bool, c: &LedgerColors) -> egui::R
             } else {
                 "Selection stays put"
             },
-            egui::FontId::proportional(12.0),
+            crate::typography::sans(12.0, 400),
             c.faint,
         );
     }
@@ -5228,14 +5475,14 @@ fn ledger_picker_ws_row(
         egui::pos2(text_x, rect.center().y - 9.0),
         egui::Align2::LEFT_CENTER,
         ledger_clip(&workspace.name, 28),
-        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        crate::typography::sans(12.5, 600),
         if selected { c.ink } else { c.ink2 },
     );
     ui.painter().text(
         egui::pos2(text_x, rect.center().y + 9.0),
         egui::Align2::LEFT_CENTER,
         ledger_clip(&workspace.path, 30),
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 400),
         c.faint,
     );
     let count = workspace.session_indices.len();
@@ -5254,7 +5501,7 @@ fn ledger_picker_ws_row(
         pill.center(),
         egui::Align2::CENTER_CENTER,
         count.to_string(),
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 600),
         c.muted,
     );
     if workspace.has_live {
@@ -5306,7 +5553,7 @@ fn ledger_picker_session_row(
         egui::pos2(text_x, rect.min.y + 16.0),
         egui::Align2::LEFT_CENTER,
         title,
-        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        crate::typography::sans(12.5, 600),
         if current { c.ink } else { c.ink2 },
     );
     ui.painter().rect(
@@ -5327,7 +5574,7 @@ fn ledger_picker_session_row(
         pill.center(),
         egui::Align2::CENTER_CENTER,
         state,
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 600),
         state_colour,
     );
     let meta = format!(
@@ -5340,14 +5587,14 @@ fn ledger_picker_session_row(
         egui::pos2(text_x, rect.min.y + 38.0),
         egui::Align2::LEFT_CENTER,
         ledger_clip(&meta, 52),
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 400),
         c.faint,
     );
     ui.painter().text(
         egui::pos2(rect.max.x - 10.0, rect.min.y + 16.0),
         egui::Align2::RIGHT_CENTER,
         &session.updated_label,
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 400),
         c.faint,
     );
     if response.hovered() {
@@ -5463,7 +5710,7 @@ fn ledger_turn_toggle(ui: &mut Ui, expanded: bool, c: &LedgerColors) -> egui::Re
         egui::pos2(rect.min.x + 22.0, cy),
         egui::Align2::LEFT_CENTER,
         "Turns",
-        egui::FontId::new(12.0, vn_ui::fonts::semibold()),
+        crate::typography::sans(12.0, 600),
         c.muted,
     );
     if response.hovered() {
@@ -5502,7 +5749,7 @@ fn ledger_turn_row(
         egui::pos2(rect.min.x + 8.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         format!("Turn {turn}"),
-        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        crate::typography::sans(12.5, 600),
         text_colour,
     );
     let mut metrics = turn_metrics(summary);
@@ -5516,7 +5763,7 @@ fn ledger_turn_row(
         egui::pos2(rect.max.x - 8.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         ledger_clip(&metrics, 84),
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 400),
         if selected { c.muted } else { c.faint },
     );
     if summary.active {
@@ -5526,7 +5773,7 @@ fn ledger_turn_row(
             egui::pos2(dot.x + 9.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             "live",
-            egui::FontId::proportional(12.0),
+            crate::typography::sans(12.0, 600),
             c.live,
         );
     }
@@ -5607,6 +5854,7 @@ fn ledger_transcript_pane(
                 ui.add(
                     TextEdit::singleline(&mut state.search)
                         .frame(egui::Frame::NONE)
+                        .font(crate::typography::sans(12.5, 400))
                         .hint_text("Search this session")
                         .desired_width(f32::INFINITY),
                 );
@@ -5714,7 +5962,7 @@ fn ledger_transcript_pane(
         };
         summary_text = ledger_clip(&summary_text, 80);
         header.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(&summary_text).size(12.0).color(c.faint));
+            ui.label(ledger_text(&summary_text, 12.0, 400, c.faint));
         });
         if !state.turns_collapsed {
             let list_rect = egui::Rect::from_min_size(
@@ -5815,19 +6063,24 @@ fn ledger_transcript_pane(
                                     "Nothing to show yet"
                                 },
                                 13.0,
+                                600,
                                 c.ink2,
                             ));
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(if pending_switch {
-                                    "Waiting for the first snapshot from the selected session."
-                                } else if !query.is_empty() {
-                                    "Try a shorter query or clear the filter."
-                                } else {
-                                    "The selected session has not produced this kind of activity yet."
-                                })
-                                .size(12.0)
-                                .color(c.muted),
+                                ledger_text(
+                                    if pending_switch {
+                                        "Waiting for the first snapshot from the selected session."
+                                    } else if !query.is_empty() {
+                                        "Try a shorter query or clear the filter."
+                                    } else {
+                                        "The selected session has not produced this kind of activity yet."
+                                    },
+                                    12.5,
+                                    400,
+                                    c.muted,
+                                )
+                                .line_height(Some(18.75)),
                             );
                         });
                     }
@@ -5844,9 +6097,12 @@ fn ledger_transcript_pane(
                             last_turn = entry.turn;
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(format!("Turn {}", entry.turn.unwrap_or(0)))
-                                    .size(12.0)
-                                    .color(c.muted),
+                                ledger_text(
+                                    &format!("Turn {}", entry.turn.unwrap_or(0)),
+                                    12.0,
+                                    600,
+                                    c.muted,
+                                ),
                             );
                             ui.add_space(2.0);
                         }
@@ -5881,27 +6137,40 @@ fn ledger_agent_root_row(
         egui::pos2(rect.min.x + 46.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
         "lead",
-        egui::FontId::new(12.5, vn_ui::fonts::semibold()),
+        crate::typography::sans(12.5, 650),
         c.ink,
+    );
+    let root_label_font = crate::typography::sans(12.0, 400);
+    let root_label = ledger_fit(
+        ui.painter(),
+        &format!("{session_title} · root agent"),
+        &root_label_font,
+        (rect.width() - 46.0 - 64.0).max(80.0),
     );
     ui.painter().text(
         egui::pos2(rect.min.x + 46.0, rect.center().y + 9.0),
         egui::Align2::LEFT_CENTER,
-        ledger_clip(
-            &format!("{session_title} · root agent"),
-            (((rect.width() - 46.0 - 70.0) / 6.2) as usize).clamp(16, 60),
-        ),
-        egui::FontId::proportional(12.0),
+        root_label,
+        root_label_font,
         c.muted,
     );
     let colour = if live { c.live } else { c.muted };
-    ui.painter()
-        .circle_filled(egui::pos2(rect.max.x - 56.0, rect.center().y), 3.0, colour);
+    let state_font = crate::typography::sans(12.0, 400);
+    let state_width = ui
+        .painter()
+        .layout_no_wrap(state_label.to_string(), state_font.clone(), colour)
+        .size()
+        .x;
+    ui.painter().circle_filled(
+        egui::pos2(rect.max.x - 8.0 - state_width - 7.0, rect.center().y),
+        3.0,
+        colour,
+    );
     ui.painter().text(
         egui::pos2(rect.max.x - 8.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         state_label,
-        egui::FontId::proportional(12.0),
+        state_font,
         colour,
     );
 }
@@ -5972,22 +6241,40 @@ fn ledger_agent_block(
     vn_ui::icons::draw(ui.painter(), glyph.shrink(5.5), glyph_colour, Icon::Chip);
     let text_x = rect.min.x + 57.0;
     let side_w = 68.0;
-    let available = (rect.width() - 57.0 - side_w - 12.0).max(80.0);
-    let max_chars = ((available / 7.2) as usize).clamp(14, 38);
-    let title = ledger_clip(&format!("{}  {}", agent.name, agent.mode), max_chars);
+    let title_available = (rect.width() - 57.0 - side_w - 12.0).max(80.0);
+    let name_font = crate::typography::mono(12.0, 650);
+    let name = ledger_fit(ui.painter(), &agent.name, &name_font, title_available);
+    let name_width = ui
+        .painter()
+        .layout_no_wrap(name.clone(), name_font.clone(), c.ink)
+        .size()
+        .x;
     ui.painter().text(
         egui::pos2(text_x, cy - 9.0),
         egui::Align2::LEFT_CENTER,
-        title,
-        egui::FontId::new(12.0, egui::FontFamily::Monospace),
+        name,
+        name_font,
         c.ink,
     );
-    let label = ledger_clip(&agent.label, max_chars.saturating_add(4));
+    let mode_available = title_available - name_width - 6.0;
+    if mode_available > 24.0 {
+        let mode_font = crate::typography::sans(12.0, 400);
+        let mode = ledger_fit(ui.painter(), &agent.mode, &mode_font, mode_available);
+        ui.painter().text(
+            egui::pos2(text_x + name_width + 6.0, cy - 9.0),
+            egui::Align2::LEFT_CENTER,
+            mode,
+            mode_font,
+            c.faint,
+        );
+    }
+    let label_font = crate::typography::sans(12.0, 400);
+    let label = ledger_fit(ui.painter(), &agent.label, &label_font, title_available);
     ui.painter().text(
         egui::pos2(text_x, cy + 9.0),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(12.0),
+        label_font,
         c.muted,
     );
     let status_colour = if agent.running {
@@ -6006,14 +6293,14 @@ fn ledger_agent_block(
         egui::pos2(rect.max.x - 8.0, cy - 8.0),
         egui::Align2::RIGHT_CENTER,
         &agent.status,
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 600),
         status_colour,
     );
     ui.painter().text(
         egui::pos2(rect.max.x - 8.0, cy + 9.0),
         egui::Align2::RIGHT_CENTER,
         &agent.elapsed,
-        egui::FontId::proportional(12.0),
+        crate::typography::sans(12.0, 400),
         c.faint,
     );
     if response.hovered() {
@@ -6054,10 +6341,10 @@ fn ledger_agent_block(
             } else {
                 agent.outcome.as_str()
             };
-            ui.label(RichText::new(section_label).size(12.0).color(c.muted));
+            ui.label(ledger_text(section_label, 12.0, 600, c.muted));
             ui.add_space(3.0);
             ui.add(
-                Label::new(RichText::new(narrative).size(12.5).color(c.ink2))
+                Label::new(ledger_text(narrative, 12.5, 400, c.ink2).line_height(Some(19.375)))
                     .wrap()
                     .selectable(true),
             );
@@ -6075,17 +6362,18 @@ fn ledger_agent_block(
                     if agent.replies == 1 { "y" } else { "ies" }
                 )
             };
-            ui.label(RichText::new(facts).size(12.0).color(c.faint));
+            ui.label(ledger_text(&facts, 12.0, 400, c.faint).line_height(Some(16.8)));
             if !agent.activity.is_empty() {
                 ui.add_space(7.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Recent activity").size(12.0).color(c.muted));
+                    ui.label(ledger_text("Recent activity", 12.0, 600, c.muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{} events", agent.activity.len()))
-                                .size(12.0)
-                                .color(c.faint),
-                        );
+                        ui.label(ledger_text(
+                            &format!("{} events", agent.activity.len()),
+                            12.0,
+                            400,
+                            c.faint,
+                        ));
                     });
                 });
                 ui.add_space(3.0);
@@ -6094,36 +6382,51 @@ fn ledger_agent_block(
                         ui.spacing_mut().item_spacing.x = 8.0;
                         ui.add_sized(
                             [52.0, 16.0],
-                            Label::new(
-                                RichText::new(
-                                    event
-                                        .time_ms
-                                        .map(ledger_clock_hms)
-                                        .unwrap_or_else(|| "—".to_string()),
-                                )
-                                .size(12.0)
-                                .monospace()
-                                .color(c.faint),
-                            ),
+                            Label::new(ledger_mono_text(
+                                &event
+                                    .time_ms
+                                    .map(ledger_clock_hms)
+                                    .unwrap_or_else(|| "—".to_string()),
+                                12.0,
+                                400,
+                                c.faint,
+                            )),
                         );
-                        ui.add(
-                            Label::new(
-                                RichText::new(format!("{}  {}", event.kind, event.text))
-                                    .size(12.0)
-                                    .color(c.ink2),
-                            )
-                            .wrap(),
+                        let mut job = egui::text::LayoutJob::default();
+                        job.wrap.max_width = ui.available_width().max(80.0);
+                        job.append(
+                            &event.kind,
+                            0.0,
+                            egui::TextFormat {
+                                font_id: crate::typography::sans(12.0, 600),
+                                color: c.muted,
+                                line_height: Some(17.4),
+                                ..Default::default()
+                            },
                         );
+                        job.append(
+                            &format!("  {}", event.text),
+                            0.0,
+                            egui::TextFormat {
+                                font_id: crate::typography::sans(12.0, 400),
+                                color: c.ink2,
+                                line_height: Some(17.4),
+                                ..Default::default()
+                            },
+                        );
+                        ui.add(Label::new(job).wrap());
                     });
                 }
             }
             if !agent.prompt.is_empty() {
                 ui.add_space(7.0);
-                egui::CollapsingHeader::new(RichText::new("Task prompt").size(12.0).color(c.muted))
+                egui::CollapsingHeader::new(ledger_text("Task prompt", 12.0, 600, c.muted))
                     .id_salt(("vn-code-ledger-prompt", agent.id.as_str()))
                     .default_open(false)
                     .show(ui, |ui| {
-                        ui.label(RichText::new(&agent.prompt).size(12.0).color(c.muted));
+                        ui.label(
+                            ledger_text(&agent.prompt, 12.0, 400, c.muted).line_height(Some(18.6)),
+                        );
                     });
             }
         });
@@ -6190,7 +6493,7 @@ fn ledger_agents_pane(
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 7.0;
-                        ui.label(ledger_bold("Agents", 14.0, c.ink));
+                        ui.label(ledger_bold("Agents", 14.0, 640, c.ink));
                         egui::Frame::new()
                             .fill(Color32::from_rgba_unmultiplied(190, 169, 255, 22))
                             .stroke(Stroke::new(
@@ -6200,15 +6503,16 @@ fn ledger_agents_pane(
                             .corner_radius(egui::CornerRadius::same(6))
                             .inner_margin(Margin::symmetric(6, 1))
                             .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(agents.len().to_string())
-                                        .size(12.0)
-                                        .color(Color32::from_rgb(0xd5, 0xc6, 0xff)),
-                                );
+                                ui.label(ledger_text(
+                                    &agents.len().to_string(),
+                                    12.0,
+                                    650,
+                                    Color32::from_rgb(0xd5, 0xc6, 0xff),
+                                ));
                             });
                     });
                     ui.add_space(3.0);
-                    ui.label(RichText::new(&subtitle).size(12.0).color(c.muted));
+                    ui.label(ledger_text(&subtitle, 12.0, 400, c.muted).line_height(Some(16.8)));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                     let expanded = state.panel_mode == LedgerPanelMode::Agents;
@@ -6262,7 +6566,9 @@ fn ledger_agents_pane(
                         .any(|agent| state.expanded_agents.contains(&agent.id));
                     if any_open {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ledger_text_button(ui, "Collapse all", false, c).clicked() {
+                            if ledger_text_button_weight(ui, "Collapse all", false, 600, c)
+                                .clicked()
+                            {
                                 state.expanded_agents.clear();
                             }
                         });
@@ -6308,14 +6614,21 @@ fn ledger_agents_pane(
                     if agents.is_empty() {
                         ui.add_space(24.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(ledger_bold("No subagents here yet", 12.5, c.ink2));
+                            ui.label(ledger_bold(
+                                "No subagents here yet",
+                                12.5,
+                                600,
+                                c.ink2,
+                            ));
                             ui.add_space(5.0);
                             ui.label(
-                                RichText::new(
+                                ledger_text(
                                     "When this session delegates work, each child agent appears here with what it did and when.",
+                                    12.0,
+                                    400,
+                                    c.muted,
                                 )
-                                .size(12.0)
-                                .color(c.muted),
+                                .line_height(Some(18.0)),
                             );
                         });
                         return;
@@ -6323,12 +6636,21 @@ fn ledger_agents_pane(
                     if filtered.is_empty() {
                         ui.add_space(24.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(ledger_bold("No active subagents", 12.5, c.ink2));
+                            ui.label(ledger_bold(
+                                "No active subagents",
+                                12.5,
+                                600,
+                                c.ink2,
+                            ));
                             ui.add_space(5.0);
                             ui.label(
-                                RichText::new("All agents finished. Switch back to All to read their outcomes.")
-                                    .size(12.0)
-                                    .color(c.muted),
+                                ledger_text(
+                                    "All agents finished. Switch back to All to read their outcomes.",
+                                    12.0,
+                                    400,
+                                    c.muted,
+                                )
+                                .line_height(Some(18.0)),
                             );
                         });
                         return;
@@ -6348,10 +6670,7 @@ fn ledger_agents_pane(
                         ui.add_space(7.0);
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("Started {stamp}"))
-                                    .size(12.0)
-                                    .family(vn_ui::fonts::semibold())
-                                    .color(c.muted),
+                                ledger_text(&format!("Started {stamp}"), 12.0, 600, c.muted),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let meta = match (working, done) {
@@ -6359,7 +6678,7 @@ fn ledger_agents_pane(
                                     (working, 0) => format!("{working} working"),
                                     (working, done) => format!("{working} working · {done} finished"),
                                 };
-                                ui.label(RichText::new(meta).size(12.0).color(c.faint));
+                                ui.label(ledger_text(&meta, 12.0, 500, c.faint));
                             });
                         });
                         for agent in wave {
@@ -6372,7 +6691,12 @@ fn ledger_agents_pane(
                         ui.add_space(12.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.label(RichText::new("Select an agent to see its outcome, timeline and task prompt.").size(12.0).color(c.faint));
+                            ui.label(ledger_text(
+                                "Select an agent to see its outcome, timeline and task prompt.",
+                                12.0,
+                                400,
+                                c.faint,
+                            ));
                         });
                     }
                 });
