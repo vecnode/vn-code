@@ -6,18 +6,19 @@ proves and what is still open.
 
 ## Working in the native app
 
-- Comms takes over the window in a focus mode with the mockup's 50-point top
-  bar, 220-point rail and local ledger colour tokens. Runtime and Access keep
-  the shared vn-code shell.
+- Comms uses the same shared vn-code title bar and Runtime/Comms/Access rail as
+  Runtime and Access. The page-title block is gone; the ledger starts with the
+  source bar, which also carries Agents, Refresh and Copy all on its right.
+  `Agents` remains the split-view toggle and its count is a separate 12/600
+  badge.
 - Ledger typography now uses the mockup's system fonts and computed sizes
   rather than Inter/JetBrains: Segoe UI Variable (with its variable weight and
   optical-size axes instantiated per CSS text run) and Cascadia Mono. See
   `TYPOGRAPHY.md` and `typography-computed.json`.
 - Source scope controls use the mockup's 30-point folder/message glyph badges,
   chevrons, status dot and workspace/session column proportions. The transcript
-  filter set sits on its own well surface with a search icon, and the header
-  Agents count is a separate 12/600 badge instead of part of the 550 label.
-  Label line heights follow the computed CSS values.
+  filter set sits on its own well surface with a search icon. Label line heights
+  follow the computed CSS values.
 - Toolbar controls use their measured box heights: the filter well and search
   field are 32 points tall, the search field is 238 points wide, and the tool
   name chip is a 19-point box with a 12-point line. The split Agents pane is
@@ -26,14 +27,17 @@ proves and what is still open.
 - Workspace/session source picker with search, workspace preview, pinning a
   session, and disabling auto-follow. Follow newest is scoped to the workspace
   of the current/picked session; the worker no longer widens an explicit
-  workspace to every profile session.
+  workspace to every profile session. Its body is inset 20 points, both columns
+  have bordered well containers, and Workspaces is 316 points wide inside the
+  860-point modal.
 - A pending session switch shows the new title with a loading transcript rather
   than the previous session's rows under the new title. Expansion and turn
   selection reset with the switch.
-- Split transcript/Agents stage, top Agents toggle, both `>>`/`<<` pane
-  toggles, responsive transcript pane, compact Turn shelf with caret,
-  per-session search, and the existing transcript filters. Transcript rows
-  reuse the existing `show_comms_entry` renderer.
+- Split transcript/Agents stage, scope-bar Agents toggle, both `>>`/`<<` pane
+  toggles (centred in their 28-point button), responsive transcript pane,
+  per-session search, and the existing transcript filters. The Turn shelf is
+  collapsed by default and its summary names the current/latest turn. Transcript
+  rows reuse the existing `show_comms_entry` renderer.
 - Agents ledger from the root's `subagentCatalog` plus direct child Sessions:
   All/Active, Collapse all, expandable rows, outcome/progress, counts, derived
   elapsed time, recent activity and task prompt. A child snapshot's
@@ -68,11 +72,12 @@ proves and what is still open.
 
 ## Live verification used the real app
 
-`native-comms-ledger.webp` and `native-comms-ledger-agent.webp` are captures of
-the debug build attached to a second DSH web harness on port 3081 (the running
-app/session on 3080 was left alone). They show this session's own transcript
-and its `ledger-review` child with the expanded outcome, counts, start/end
-times and recent activity.
+`native-comms-ledger.webp`, `native-comms-ledger-agent.webp` and
+`native-comms-ledger-picker.webp` are captures of the debug build attached to a
+second DSH web harness on port 3081 (the running app/session on 3080 was left
+alone), resized to the review viewport. They show this session's own transcript,
+the expanded `ledger-review` child, and the source picker with real workspace
+rows.
 
 Native gates run on the final tree: `cargo fmt --check`, `cargo clippy
 --all-targets -- -D warnings`, `cargo test` (37 passed), `cargo build`, and the

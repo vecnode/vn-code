@@ -371,7 +371,7 @@ impl Default for CommsUiState {
             source_search: String::new(),
             picker_workspace: None,
             panel_mode: LedgerPanelMode::Split,
-            turns_collapsed: false,
+            turns_collapsed: true,
             selected_turn: None,
             expanded_agents: BTreeSet::new(),
             agent_filter: LedgerAgentFilter::All,
@@ -1011,10 +1011,8 @@ impl App {
         // re-state the palette's surfaces after every chrome theme apply.
         look::apply_controls(ui.ctx());
 
-        // The Comms ledger carries the mockup's own window chrome, so the
-        // shared shell stays out of its way while it is the visible screen.
-        self.chrome
-            .set_focus_mode(self.chrome.screen_slug() == "comms");
+        // Comms uses the same shared title bar and rail as Runtime and Access.
+        self.chrome.set_focus_mode(false);
         let palette = palette(ui.ctx());
         let (status_text, status_color) = self.current_status(&palette);
         let notice = self.notice.clone();
@@ -1733,33 +1731,33 @@ impl PageState<'_> {
         }
         actions
     }
-    /// The Comms ledger. It owns the whole window while Comms is active,
-    /// matching the comms-ledger mockup; Runtime and Access keep the shared
-    /// shell chrome untouched.
+    /// The Comms ledger fills the shared shell's content rectangle, just as
+    /// Runtime and Access do. The old focus-mode chrome stays below only as
+    /// a reference implementation and is no longer routed.
     fn comms_ledger_page(&mut self, ui: &mut Ui) -> Vec<Action> {
         let ctx = ui.ctx().clone();
-        let screen = ctx.content_rect();
+        let screen = ui.available_rect_before_wrap();
         // A picker opened by this frame's click must wait for the next frame:
         // showing the Modal in the frame that consumed the opening click makes
         // egui treat that same pointer release as an outside-click dismissal.
         let picker_was_open = self.comms_ui.source_picker_open;
-        let mut actions = Vec::new();
-        egui::Area::new(egui::Id::unique("vn-code-comms-ledger-root"))
-            .order(egui::Order::Middle)
-            .fixed_pos(screen.min)
-            .movable(false)
-            .constrain(false)
-            .show(&ctx, |ui| {
-                ui.set_min_size(screen.size());
-                ui.set_max_size(screen.size());
-                actions = self.ledger_root(ui, screen);
-            });
+        let c = ledger_colors();
+        ui.painter().rect_filled(screen, 0.0, c.bg);
+        let mut main = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(screen)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        main.set_clip_rect(screen.intersect(ui.clip_rect()));
+        main.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        let mut actions = self.ledger_main(&mut main, &c);
         if picker_was_open && self.comms_ui.source_picker_open {
             self.ledger_picker_modal(&ctx, &mut actions);
         }
         actions
     }
 
+    #[allow(dead_code)]
     fn ledger_root(&mut self, ui: &mut Ui, screen: egui::Rect) -> Vec<Action> {
         let c = ledger_colors();
         ui.painter().rect_filled(screen, 0.0, c.bg);
@@ -2047,74 +2045,10 @@ impl PageState<'_> {
         );
         let agents_count = agents.len();
 
-        let width = ui.available_width();
         let mut agents_clicked = false;
         let mut refresh_clicked = false;
         let mut copy_clicked = false;
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, 52.0),
-            egui::Layout::left_to_right(egui::Align::Min),
-            |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(ledger_bold("Comms", 28.0, 620, c.ink).line_height(Some(30.24)));
-                    ui.add_space(4.0);
-                    ui.label(
-                        ledger_text(
-                            "Read the current conversation, the agents behind it, and the work they left behind.",
-                            12.5,
-                            400,
-                            c.muted,
-                        )
-                        .line_height(Some(17.5)),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    if ledger_action_button(ui, Some(Icon::Document), "Copy all", false, c).clicked() {
-                        copy_clicked = true;
-                    }
-                    if ledger_action_button(ui, Some(Icon::Refresh), "Refresh", false, c).clicked() {
-                        refresh_clicked = true;
-                    }
-                    let agents_active = self.comms_ui.panel_mode != LedgerPanelMode::Transcript;
-                    if ledger_agents_action_button(ui, agents_count, agents_active, c).clicked() {
-                        agents_clicked = true;
-                    }
-                });
-            },
-        );
-        if refresh_clicked {
-            actions.push(Action::RefreshComms);
-        }
-        if agents_clicked {
-            self.comms_ui.panel_mode = if self.comms_ui.panel_mode == LedgerPanelMode::Split {
-                LedgerPanelMode::Transcript
-            } else {
-                LedgerPanelMode::Split
-            };
-        }
-        if copy_clicked {
-            let stream_entries = if live_active {
-                self.live_comms.stream.entries()
-            } else {
-                Vec::new()
-            };
-            let entries: &[CommsEntry] = if live_active {
-                &self.live_comms.entries
-            } else if pending_switch {
-                &[]
-            } else {
-                &self.comms.entries
-            };
-            let text = comms_transcript(entries, &stream_entries);
-            if !text.is_empty() {
-                ui.ctx().copy_text(text);
-            }
-        }
-
-        ui.add_space(13.0);
+        let agents_active = self.comms_ui.panel_mode != LedgerPanelMode::Transcript;
 
         let follow_now = self.comms_ui.follow_newest;
         let mut open_picker = false;
@@ -2128,9 +2062,11 @@ impl PageState<'_> {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.spacing_mut().item_spacing.x = 14.0;
+                let actions_w = ledger_action_group_width(ui, agents_count);
                 let total = ui.available_width();
-                let follow_w = (total * 0.28).clamp(186.0, 236.0);
-                let rest = (total - follow_w - 43.0).max(220.0);
+                let remaining = (total - actions_w - 57.0).max(320.0);
+                let follow_w = (remaining * 0.27).clamp(170.0, 236.0);
+                let rest = (remaining - follow_w).max(220.0);
                 let workspace_w = (rest * 0.35).max(150.0);
                 let session_w = (rest - workspace_w).max(150.0);
                 ui.horizontal(|ui| {
@@ -2324,8 +2260,53 @@ impl PageState<'_> {
                     picker_hit_rect = Some(workspace_rect.union(session_block.response.rect));
                     open_picker |= clicked_ws || clicked_session;
                     follow_clicked |= switch.clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        if ledger_action_button(ui, Some(Icon::Document), "Copy all", false, c)
+                            .clicked()
+                        {
+                            copy_clicked = true;
+                        }
+                        if ledger_action_button(ui, Some(Icon::Refresh), "Refresh", false, c)
+                            .clicked()
+                        {
+                            refresh_clicked = true;
+                        }
+                        if ledger_agents_action_button(ui, agents_count, agents_active, c).clicked()
+                        {
+                            agents_clicked = true;
+                        }
+                    });
                 });
             });
+        if refresh_clicked {
+            actions.push(Action::RefreshComms);
+        }
+        if agents_clicked {
+            self.comms_ui.panel_mode = if self.comms_ui.panel_mode == LedgerPanelMode::Split {
+                LedgerPanelMode::Transcript
+            } else {
+                LedgerPanelMode::Split
+            };
+        }
+        if copy_clicked {
+            let stream_entries = if live_active {
+                self.live_comms.stream.entries()
+            } else {
+                Vec::new()
+            };
+            let entries: &[CommsEntry] = if live_active {
+                &self.live_comms.entries
+            } else if pending_switch {
+                &[]
+            } else {
+                &self.comms.entries
+            };
+            let text = comms_transcript(entries, &stream_entries);
+            if !text.is_empty() {
+                ui.ctx().copy_text(text);
+            }
+        }
         // egui labels do not expose a click response on every backend. The
         // source columns are large targets, so treat a pointer click anywhere
         // in either column as opening the picker as well.
@@ -2562,6 +2543,7 @@ impl PageState<'_> {
                                             .frame(egui::Frame::NONE)
                                             .font(crate::typography::sans(13.0, 400))
                                             .hint_text("Search workspaces and sessions")
+                                            .align(egui::Align2::LEFT_CENTER)
                                             .desired_width(f32::INFINITY),
                                     );
                                 });
@@ -2569,17 +2551,25 @@ impl PageState<'_> {
                     });
                 ui.add_space(10.0);
                 let body_h = 300.0;
-                ui.allocate_ui_with_layout(
-                    egui::vec2(860.0, body_h),
-                    egui::Layout::left_to_right(egui::Align::Min),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
+                let workspaces_w = 316.0_f32;
+                let column_gap = 10.0_f32;
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    let body_width = (ui.available_width() - 20.0).max(520.0);
+                    let sessions_w = (body_width - workspaces_w - column_gap).max(160.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(body_width, body_h),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = column_gap;
                         ui.allocate_ui_with_layout(
-                            egui::vec2(260.0, body_h),
+                            egui::vec2(workspaces_w, body_h),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 egui::Frame::new()
                                     .fill(c.well)
+                                    .stroke(Stroke::new(1.0, c.line))
+                                    .corner_radius(egui::CornerRadius::same(10))
                                     .inner_margin(Margin::symmetric(8, 8))
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
@@ -2601,7 +2591,7 @@ impl PageState<'_> {
                                         });
                                         ScrollArea::vertical()
                                             .id_salt("vn-code-ledger-picker-ws")
-                                            .max_width(244.0)
+                                            .max_width((workspaces_w - 16.0).max(120.0))
                                             .max_height(body_h - 58.0)
                                             .auto_shrink([false, false])
                                             .show(ui, |ui| {
@@ -2635,10 +2625,13 @@ impl PageState<'_> {
                             },
                         );
                         ui.allocate_ui_with_layout(
-                            egui::vec2(600.0, body_h),
+                            egui::vec2(sessions_w, body_h),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 egui::Frame::new()
+                                    .fill(c.well)
+                                    .stroke(Stroke::new(1.0, c.line))
+                                    .corner_radius(egui::CornerRadius::same(10))
                                     .inner_margin(Margin::symmetric(10, 8))
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
@@ -2670,7 +2663,7 @@ impl PageState<'_> {
                                         });
                                         ScrollArea::vertical()
                                             .id_salt("vn-code-ledger-picker-sessions")
-                                            .max_width(580.0)
+                                            .max_width((sessions_w - 20.0).max(120.0))
                                             .max_height(body_h - 58.0)
                                             .auto_shrink([false, false])
                                             .show(ui, |ui| {
@@ -2703,8 +2696,9 @@ impl PageState<'_> {
                                     });
                             },
                         );
-                    },
-                );
+                        },
+                    );
+                });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     egui::Frame::new()
                         .inner_margin(Margin::symmetric(20, 9))
@@ -5336,6 +5330,30 @@ fn ledger_agents_action_button(
     response
 }
 
+fn ledger_action_group_width(ui: &Ui, agents_count: usize) -> f32 {
+    let label_font = crate::typography::sans(12.5, 550);
+    let text_width = |label: &str| {
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), label_font.clone(), Color32::WHITE)
+            .size()
+            .x
+    };
+    let refresh = 40.0 + text_width("Refresh");
+    let copy = 40.0 + text_width("Copy all");
+    let count_width = ui
+        .painter()
+        .layout_no_wrap(
+            agents_count.to_string(),
+            crate::typography::sans(12.0, 600),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let badge_w = (count_width + 10.0).max(18.0);
+    let agents = 46.0 + text_width("Agents") + badge_w;
+    refresh + copy + agents + 14.0
+}
+
 /// The tool-name chip is a fixed 19-point box with a 12-point mono label on
 /// its own 12-point line box; Cascadia's default row height would otherwise
 /// grow the chip to more than 30 points.
@@ -5823,12 +5841,11 @@ fn ledger_panel_toggle(
     } else {
         Icon::ChevronRight
     };
-    let shift = if pointing_left { -3.0 } else { 3.0 };
     for dx in [-3.0_f32, 3.0_f32] {
         vn_ui::icons::draw(
             ui.painter(),
             egui::Rect::from_center_size(
-                egui::pos2(rect.center().x + dx + shift, rect.center().y),
+                egui::pos2(rect.center().x + dx, rect.center().y),
                 egui::vec2(12.0, 12.0),
             ),
             if pressed { c.accent } else { c.muted },
@@ -6014,6 +6031,7 @@ fn ledger_transcript_search(ui: &mut Ui, query: &mut String, c: &LedgerColors) {
                     .frame(egui::Frame::NONE)
                     .font(crate::typography::sans(12.5, 400))
                     .hint_text("Search this session")
+                    .align(egui::Align2::LEFT_CENTER)
                     .desired_width(f32::INFINITY),
             )
             .has_focus()
