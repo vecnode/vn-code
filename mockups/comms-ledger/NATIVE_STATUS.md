@@ -18,6 +18,11 @@ proves and what is still open.
   filter set sits on its own well surface with a search icon, and the header
   Agents count is a separate 12/600 badge instead of part of the 550 label.
   Label line heights follow the computed CSS values.
+- Toolbar controls use their measured box heights: the filter well and search
+  field are 32 points tall, the search field is 238 points wide, and the tool
+  name chip is a 19-point box with a 12-point line. The split Agents pane is
+  32% of the stage (clamped 320–500), so it reads as one-third at the review
+  viewport rather than the mockup CSS clamp's narrower quarter.
 - Workspace/session source picker with search, workspace preview, pinning a
   session, and disabling auto-follow. Follow newest is scoped to the workspace
   of the current/picked session; the worker no longer widens an explicit

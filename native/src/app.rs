@@ -2363,7 +2363,10 @@ impl PageState<'_> {
         let gap = 13.0;
         let (transcript_rect, agents_rect) = match self.comms_ui.panel_mode {
             LedgerPanelMode::Split => {
-                let agents_w = (stage.width() * 0.24).clamp(320.0, 372.0);
+                // The reference's 24vw clamp reads as a narrow quarter at the
+                // 1582px review width; the approved direction here is a
+                // one-third agents pane with room for names and outcomes.
+                let agents_w = (stage.width() * 0.32).clamp(320.0, 500.0);
                 let transcript = egui::Rect::from_min_max(
                     stage.min,
                     egui::pos2(stage.max.x - agents_w - gap, stage.max.y),
@@ -4235,25 +4238,7 @@ fn show_tool_row(
                 .sense(Sense::click()),
             )
             .clicked();
-        toggle |= Frame::new()
-            .fill(palette.tool_bg)
-            .stroke(Stroke::new(1.0, palette.tool_border))
-            .corner_radius(4)
-            .inner_margin(Margin::symmetric(6, 2))
-            .show(ui, |ui| {
-                ui.set_max_width(280.0);
-                ui.add(
-                    Label::new(
-                        RichText::new(name)
-                            .font(crate::typography::mono(12.0, 600))
-                            .color(Color32::from_rgb(0xd1, 0xc1, 0xff)),
-                    )
-                    .truncate()
-                    .sense(Sense::click()),
-                )
-                .clicked()
-            })
-            .inner;
+        toggle |= ledger_tool_tag(ui, name, palette).clicked();
         toggle |= ui
             .add(
                 Label::new(
@@ -5351,6 +5336,38 @@ fn ledger_agents_action_button(
     response
 }
 
+/// The tool-name chip is a fixed 19-point box with a 12-point mono label on
+/// its own 12-point line box; Cascadia's default row height would otherwise
+/// grow the chip to more than 30 points.
+fn ledger_tool_tag(ui: &mut Ui, name: &str, palette: &Palette) -> egui::Response {
+    let font = crate::typography::mono(12.0, 600);
+    let fitted = ledger_fit(ui.painter(), name, &font, 268.0);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(fitted.clone(), font.clone(), Color32::WHITE)
+        .size()
+        .x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(text_w + 14.0, 19.0), Sense::click());
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(5),
+        palette.tool_bg,
+        Stroke::new(1.0, palette.tool_border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        egui::pos2(rect.min.x + 7.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        fitted,
+        font,
+        Color32::from_rgb(0xd1, 0xc1, 0xff),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
 fn ledger_text_button(
     ui: &mut Ui,
     label: &str,
@@ -5928,6 +5945,89 @@ fn ledger_turn_row(
     response
 }
 
+/// The mockup's filter well is 32 points tall: a 26-point button row with two
+/// points of padding and a one-point inside border. A plain Frame here would
+/// inherit the full 54-point toolbar height, so the well and its buttons are
+/// laid out at their measured size explicitly.
+fn ledger_filter_set(ui: &mut Ui, filter: &mut CommsFilter, c: &LedgerColors) {
+    let font = crate::typography::sans(12.0, 550);
+    let button_widths: Vec<f32> = CommsFilter::ALL
+        .iter()
+        .map(|option| {
+            ui.painter()
+                .layout_no_wrap(option.label().to_owned(), font.clone(), c.muted)
+                .size()
+                .x
+                + 18.0
+        })
+        .collect();
+    let width = 4.0
+        + button_widths.iter().sum::<f32>()
+        + 2.0 * CommsFilter::ALL.len().saturating_sub(1) as f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::hover());
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(8),
+        c.well,
+        Stroke::new(1.0, c.line),
+        egui::StrokeKind::Inside,
+    );
+    let mut set = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(2.0))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    set.spacing_mut().item_spacing.x = 2.0;
+    for option in CommsFilter::ALL {
+        if ledger_text_button(&mut set, option.label(), *filter == option, c).clicked() {
+            *filter = option;
+        }
+    }
+}
+
+/// A 238x32 search well with the mockup's 14-point icon and 26-point input
+/// line. The well's outside size is fixed instead of taking the toolbar's
+/// available height.
+fn ledger_transcript_search(ui: &mut Ui, query: &mut String, c: &LedgerColors) {
+    let painter = ui.painter().clone();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(238.0, 32.0), Sense::hover());
+    painter.rect(
+        rect,
+        egui::CornerRadius::same(8),
+        c.well,
+        Stroke::new(1.0, c.line),
+        egui::StrokeKind::Inside,
+    );
+    let focused = {
+        let mut field = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(9.0, 3.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        field.set_clip_rect(rect);
+        field.spacing_mut().item_spacing.x = 7.0;
+        let (icon, _) = field.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+        vn_ui::icons::draw(field.painter(), icon, c.faint, Icon::Search);
+        field
+            .add(
+                TextEdit::singleline(query)
+                    .frame(egui::Frame::NONE)
+                    .font(crate::typography::sans(12.5, 400))
+                    .hint_text("Search this session")
+                    .desired_width(f32::INFINITY),
+            )
+            .has_focus()
+    };
+    if focused {
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::same(8),
+            Stroke::new(1.0, c.accent_border),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 // The pane owns its drawing inputs explicitly so no state cache is global.
 #[allow(clippy::too_many_arguments)]
 fn ledger_transcript_pane(
@@ -5962,19 +6062,7 @@ fn ledger_transcript_pane(
     );
     bar.set_clip_rect(clip);
     bar.spacing_mut().item_spacing.x = 10.0;
-    egui::Frame::new()
-        .fill(c.well)
-        .stroke(Stroke::new(1.0, c.line))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(2, 2))
-        .show(&mut bar, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for option in CommsFilter::ALL {
-                if ledger_text_button(ui, option.label(), state.filter == option, c).clicked() {
-                    state.filter = option;
-                }
-            }
-        });
+    ledger_filter_set(&mut bar, &mut state.filter, c);
     bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let expanded = state.panel_mode == LedgerPanelMode::Transcript;
@@ -5997,26 +6085,7 @@ fn ledger_transcript_pane(
                 LedgerPanelMode::Transcript
             };
         }
-        egui::Frame::new()
-            .fill(c.well)
-            .stroke(Stroke::new(1.0, c.line))
-            .corner_radius(egui::CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(9, 6))
-            .show(ui, |ui| {
-                ui.set_width(220.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    let (icon, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-                    vn_ui::icons::draw(ui.painter(), icon, c.faint, Icon::Search);
-                    ui.add(
-                        TextEdit::singleline(&mut state.search)
-                            .frame(egui::Frame::NONE)
-                            .font(crate::typography::sans(12.5, 400))
-                            .hint_text("Search this session")
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-            });
+        ledger_transcript_search(ui, &mut state.search, c);
     });
     painter.line_segment(
         [
