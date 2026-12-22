@@ -13,6 +13,11 @@ proves and what is still open.
   rather than Inter/JetBrains: Segoe UI Variable (with its variable weight and
   optical-size axes instantiated per CSS text run) and Cascadia Mono. See
   `TYPOGRAPHY.md` and `typography-computed.json`.
+- Source scope controls use the mockup's 30-point folder/message glyph badges,
+  chevrons, status dot and workspace/session column proportions. The transcript
+  filter set sits on its own well surface with a search icon, and the header
+  Agents count is a separate 12/600 badge instead of part of the 550 label.
+  Label line heights follow the computed CSS values.
 - Workspace/session source picker with search, workspace preview, pinning a
   session, and disabling auto-follow. Follow newest is scoped to the workspace
   of the current/picked session; the worker no longer widens an explicit
