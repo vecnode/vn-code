@@ -55,3 +55,13 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# 0.2.6's attach reader accepts tungstenite's 16 MiB default frame. A real
+# session/list response crosses that bound once a profile has a long history.
+# It also sends plain session addresses for subagent Sessions, which DSH
+# rejects; children need their durable parent address. The pinned crate is
+# vendored with those two fixes (frame bounded to 64 MiB); see
+# vendor/deepseek-harness-sdk/LOCAL-PATCH.md. Remove the patch when an upstream
+# release carries both options.
+[patch.crates-io]
+deepseek-harness-sdk = { path = "vendor/deepseek-harness-sdk" }

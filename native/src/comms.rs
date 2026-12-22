@@ -85,6 +85,7 @@ impl Entry {
     }
 
     /// Process rows that a completed turn may fold away while keeping replies.
+    #[allow(dead_code)]
     pub(crate) fn is_work_detail(&self) -> bool {
         matches!(
             self.kind,

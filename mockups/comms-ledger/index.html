@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Comms · source picker &amp; agent ledger · vn-code mockup</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-cube" viewBox="0 0 16 16">
+      <path d="M8 1.7 13.4 4.8v6.4L8 14.3 2.6 11.2V4.8L8 1.7Z"/>
+      <path d="M2.7 4.8 8 7.9l5.3-3.1M8 7.9v6.4"/>
+    </symbol>
+    <symbol id="i-pulse" viewBox="0 0 16 16">
+      <path d="M1 8h2.7l1.4-4 2 8 1.6-4H15"/>
+    </symbol>
+    <symbol id="i-spark" viewBox="0 0 16 16">
+      <path d="M8 1.6 9.4 6.6 14.4 8 9.4 9.4 8 14.4 6.6 9.4 1.6 8 6.6 6.6 8 1.6Z"/>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 16 16">
+      <path d="M8 1.8 13 3.7v4.1c0 3-2 5.1-5 6.4-3-1.3-5-3.4-5-6.4V3.7L8 1.8Z"/>
+      <path d="m5.7 7.7 1.6 1.6 3-3.1"/>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16">
+      <path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3l1.3 1.7h5.9c.6 0 1.1.5 1.1 1.1v5.9c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z"/>
+    </symbol>
+    <symbol id="i-message" viewBox="0 0 16 16">
+      <path d="M2 3.2h12v8H7l-3.3 2.5v-2.5H2V3.2Z"/>
+      <path d="M4.7 6h6.6M4.7 8.4h4.1"/>
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 16 16">
+      <path d="m6 3.5 4.5 4.5L6 12.5"/>
+    </symbol>
+    <symbol id="i-chevrons-left" viewBox="0 0 16 16">
+      <path d="m9.8 3.8-4.2 4.2 4.2 4.2M13 3.8 8.8 8l4.2 4.2"/>
+    </symbol>
+    <symbol id="i-chevrons-right" viewBox="0 0 16 16">
+      <path d="M6.2 3.8 10.4 8l-4.2 4.2M2.9 3.8 7.1 8l-4.2 4.2"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 16 16">
+      <circle cx="7" cy="7" r="4.1"/>
+      <path d="m10.1 10.1 3.4 3.4"/>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 16 16">
+      <circle cx="6.2" cy="5.4" r="2"/>
+      <path d="M2.1 13.2c.3-2.2 1.8-3.5 4.1-3.5s3.8 1.3 4.1 3.5M10.5 3.7a2 2 0 0 1 0 3.8M11.6 9.9c1.3.3 2.1 1.3 2.4 2.9"/>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16">
+      <path d="M13.2 6.2A5.6 5.6 0 0 0 3 5M2.8 9.8A5.6 5.6 0 0 0 13 11M13.2 2.8v3.4h-3.4M2.8 13.2v-3.4h3.4"/>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16">
+      <rect x="5.2" y="5.2" width="8" height="8" rx="1.5"/>
+      <path d="M10.8 5.2V2.8c0-.6-.5-1.1-1.1-1.1H2.8c-.6 0-1.1.5-1.1 1.1v6.9c0 .6.5 1.1 1.1 1.1h2.4"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 16 16">
+      <path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16">
+      <rect x="3" y="7" width="10" height="6.5" rx="1.5"/>
+      <path d="M5.4 7V5.1a2.6 2.6 0 0 1 5.2 0V7M8 10v1.4"/>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.5"/>
+      <path d="M8 4.8V8l2 1.4"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 16 16">
+      <path d="m3 8.4 3.1 3L13 4.9"/>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 16 16">
+      <rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.5"/>
+      <path d="m4.8 6 2 2-2 2M8.5 10h2.8"/>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 16 16">
+      <path d="M3 1.8h6l4 4v8.4H3V1.8Z"/>
+      <path d="M9 1.8v4h4M5 8.2h6M5 10.7h5"/>
+    </symbol>
+    <symbol id="i-alert" viewBox="0 0 16 16">
+      <path d="M8 2.2 14 13H2L8 2.2ZM8 6v3.4M8 11.2h.01"/>
+    </symbol>
+    <symbol id="i-info" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.5"/>
+      <path d="M8 7.2v3.2M8 5.2h.01"/>
+    </symbol>
+    <symbol id="i-agent" viewBox="0 0 16 16">
+      <path d="M8 1.9 11.6 5.5 8 9.1 4.4 5.5 8 1.9ZM8 6.9l3.6 3.6L8 14.1l-3.6-3.6L8 6.9Z"/>
+    </symbol>
+    <symbol id="i-pin" viewBox="0 0 16 16">
+      <path d="M5.4 2.4h5.2l-.8 3.6 2 2.1v.5H4.2v-.5l2-2.1-.8-3.6ZM8 8.6V14"/>
+    </symbol>
+  </svg>
+
+  <div class="app">
+    <header class="titlebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon"><use href="#i-cube"></use></svg>
+        </span>
+        <div class="brand-copy">
+          <p class="brand-name">vn-code</p>
+          <p class="brand-tagline">A native control room for a local DeepSeek Harness runtime.</p>
+        </div>
+      </div>
+      <div class="top-meta">
+        <span class="harness-state"><span class="status-dot live" aria-hidden="true"></span>web harness · running</span>
+        <span class="top-divider" aria-hidden="true"></span>
+        <span class="readonly-mark"><svg class="icon"><use href="#i-lock"></use></svg>Read-only attach</span>
+      </div>
+    </header>
+
+    <div class="workbench">
+      <aside class="rail">
+        <nav class="rail-nav" aria-label="Sections">
+          <button class="nav-item" type="button" data-action="nav-mock" data-section="Runtime">
+            <svg class="icon"><use href="#i-pulse"></use></svg><span class="nav-label">Runtime</span>
+          </button>
+          <button class="nav-item active" type="button" aria-current="page">
+            <svg class="icon"><use href="#i-spark"></use></svg><span class="nav-label">Comms</span>
+          </button>
+          <button class="nav-item" type="button" data-action="nav-mock" data-section="Access">
+            <svg class="icon"><use href="#i-shield"></use></svg><span class="nav-label">Access</span>
+          </button>
+        </nav>
+        <div class="rail-foot">
+          <span class="prototype-mark">Design prototype · sample data</span>
+          <span class="privacy-line"><svg class="icon"><use href="#i-lock"></use></svg><span>Data stays on this computer</span></span>
+          <span class="version-line">v0.1.0 · local only, no telemetry</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="page-head">
+          <div>
+            <h1>Comms</h1>
+            <p class="page-subtitle">Read the current conversation, the agents behind it, and the work they left behind.</p>
+          </div>
+          <div class="header-actions" role="group" aria-label="Comms actions">
+            <button class="ghost-btn" id="agentsToggle" type="button" data-action="toggle-agents-visibility" aria-pressed="true" aria-controls="agentPane" title="Hide agents panel">
+              <svg class="icon"><use href="#i-users"></use></svg><span>Agents</span><span class="btn-count" id="agentsToggleCount">0</span>
+            </button>
+            <button class="ghost-btn" type="button" data-action="refresh">
+              <svg class="icon"><use href="#i-refresh"></use></svg><span>Refresh</span>
+            </button>
+            <button class="ghost-btn" type="button" data-action="copy-all">
+              <svg class="icon"><use href="#i-copy"></use></svg><span>Copy all</span>
+            </button>
+          </div>
+        </header>
+
+        <section class="focus-bar" aria-label="Displayed workspace and session">
+          <div class="scope-slot">
+            <span class="scope-label" id="workspaceLabel">Workspace</span>
+            <button class="scope-btn" type="button" data-action="open-picker" aria-labelledby="workspaceLabel workspaceTriggerValue" aria-haspopup="dialog">
+              <span class="scope-glyph"><svg class="icon"><use href="#i-folder"></use></svg></span>
+              <span class="scope-copy">
+                <span class="scope-value" id="workspaceTriggerValue">—</span>
+                <span class="scope-sub" id="workspaceTriggerPath">—</span>
+              </span>
+              <svg class="icon scope-chevron"><use href="#i-chevron"></use></svg>
+            </button>
+          </div>
+
+          <span class="scope-divider" aria-hidden="true"></span>
+
+          <div class="scope-slot">
+            <span class="scope-label" id="sessionLabel">Session</span>
+            <button class="scope-btn" type="button" data-action="open-picker" aria-labelledby="sessionLabel sessionTriggerTitle" aria-haspopup="dialog">
+              <span class="scope-glyph session"><svg class="icon"><use href="#i-message"></use></svg></span>
+              <span class="scope-copy">
+                <span class="scope-value-line">
+                  <span class="scope-value" id="sessionTriggerTitle">—</span>
+                  <span class="state-pill" id="sessionTriggerState"><span class="status-dot"></span><span>—</span></span>
+                </span>
+                <span class="scope-sub mono" id="sessionTriggerId">—</span>
+              </span>
+              <svg class="icon scope-chevron"><use href="#i-chevron"></use></svg>
+            </button>
+          </div>
+
+          <button class="follow-switch" id="followSwitch" type="button" role="switch" aria-checked="true" aria-label="Follow newest activity" data-action="toggle-follow">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="follow-copy">
+              <span class="follow-label" id="followLabel">Following newest</span>
+              <span class="follow-sub" id="followSub">Newest in this workspace</span>
+            </span>
+          </button>
+        </section>
+
+        <div class="stage" id="stage">
+          <section class="pane transcript-pane" id="transcriptPane" aria-label="Transcript">
+            <div class="transcript-toolbar">
+              <!-- impeccable-disable cramped-padding: segmented filter — the 2px well inset is intentional; each option carries its own 9px padding -->
+              <div class="filter-set" role="group" aria-label="Filter transcript entries">
+                <button class="filter-btn active" type="button" data-action="transcript-filter" data-filter="all" aria-pressed="true">All</button>
+                <button class="filter-btn" type="button" data-action="transcript-filter" data-filter="replies" aria-pressed="false">Replies</button>
+                <button class="filter-btn" type="button" data-action="transcript-filter" data-filter="think" aria-pressed="false">Think</button>
+                <button class="filter-btn" type="button" data-action="transcript-filter" data-filter="tools" aria-pressed="false">Tools</button>
+                <button class="filter-btn" type="button" data-action="transcript-filter" data-filter="issues" aria-pressed="false">Issues</button>
+              </div>
+              <label class="search-field" for="transcriptSearch">
+                <svg class="icon"><use href="#i-search"></use></svg>
+                <input id="transcriptSearch" type="search" placeholder="Search this session" autocomplete="off" spellcheck="false">
+              </label>
+              <button class="panel-toggle" id="transcriptExpand" type="button" data-action="toggle-transcript-expand" aria-label="Expand transcript to full width" title="Expand transcript to full width" aria-controls="transcriptPane" aria-pressed="false">
+                <svg class="icon"><use href="#i-chevrons-right"></use></svg>
+              </button>
+            </div>
+
+            <div class="turn-shelf" id="turnShelf" aria-label="Turns">
+              <div class="turn-shelf-head">
+                <button class="turn-shelf-toggle" id="turnShelfToggle" type="button" data-action="toggle-turn-shelf" aria-expanded="true" aria-controls="turnList" title="Collapse turns">
+                  <svg class="icon turn-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                  <span>Turns</span>
+                </button>
+                <span class="turn-shelf-summary" id="turnSummary" aria-live="polite"></span>
+              </div>
+              <div class="turn-list" id="turnList" aria-label="Select a turn"></div>
+            </div>
+
+            <div class="transcript-scroll" id="transcriptScroll" tabindex="0" role="region" aria-label="Transcript entries"></div>
+          </section>
+
+          <aside class="pane agent-pane" id="agentPane" aria-label="Agents"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <dialog class="source-dialog" id="sourceDialog" aria-labelledby="sourceDialogTitle" aria-describedby="sourceDialogSubtitle">
+    <div class="dialog-head">
+      <div>
+        <h2 id="sourceDialogTitle">Observe a session</h2>
+        <p id="sourceDialogSubtitle">Pick a workspace for scope, then a session for the exact conversation.</p>
+      </div>
+      <button class="icon-btn" type="button" data-action="close-dialog" aria-label="Close source picker">
+        <svg class="icon"><use href="#i-close"></use></svg>
+      </button>
+    </div>
+
+    <label class="dialog-search" for="sourceSearch">
+      <svg class="icon"><use href="#i-search"></use></svg>
+      <input id="sourceSearch" type="search" placeholder="Search workspaces and sessions" autocomplete="off" spellcheck="false">
+      <kbd>Esc</kbd>
+    </label>
+
+    <!-- impeccable-disable cramped-padding: split layout region — each column owns its header and gutters; the borders mark the split, not a card -->
+    <div class="dialog-body">
+      <section class="dialog-col workspace-col" aria-label="Workspaces">
+        <div class="dialog-col-head"><span>Workspaces</span><span class="dialog-col-count" id="workspaceCount"></span></div>
+        <div class="workspace-list" id="workspaceList"></div>
+      </section>
+      <section class="dialog-col session-col" aria-label="Sessions">
+        <div class="dialog-col-head"><span id="sessionListLabel">Sessions</span><span class="dialog-col-count" id="sessionListCount"></span></div>
+        <div class="session-list" id="sessionList"></div>
+      </section>
+    </div>
+
+    <div class="dialog-foot">
+      <span class="dialog-hint"><kbd>↑</kbd><kbd>↓</kbd> move <span class="hint-sep">·</span> <kbd>Enter</kbd> choose <span class="hint-sep">·</span> selecting a session pins this view</span>
+      <div id="dialogFollowSlot"></div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

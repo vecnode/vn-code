@@ -17,6 +17,7 @@ mod live_comms;
 mod look;
 mod previews;
 mod profile;
+mod typography;
 mod web_worker;
 
 use app::App;
